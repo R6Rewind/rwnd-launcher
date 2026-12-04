@@ -22,6 +22,16 @@ LoginSession LoginSession::FromJson(const Json& j) {
     return s;
 }
 
+static LoginSession SessionFrom(const HttpResponse& response) {
+    LoginSession s = LoginSession::FromJson(ParseJson(response.body));
+    if (const std::string* date = response.Header("date"))
+        if (auto server = ParseHttpDateTicks(*date)) {
+            int64_t skew = UtcNowTicks() - *server;
+            if (skew >= 60 * TicksPerSecond || skew <= -60 * TicksPerSecond) s.clockSkew = skew;
+        }
+    return s;
+}
+
 Json LoginSession::ToJson() const {
     Json j = Json::object();
     j["token"] = token;
@@ -172,7 +182,7 @@ LoginSession AccountClient::PickupLogin(const std::string& verifier, const std::
             throw;
         }
         int status = response.status;
-        if (status == 200) return LoginSession::FromJson(ParseJson(response.body));
+        if (status == 200) return SessionFrom(response);
         if (status == 202 || status == 429 || status >= 500) continue;
         if (status == 409 || status == 403 || status == 410) {
             std::optional<std::string> state, error;
@@ -358,7 +368,7 @@ LoginSession AccountClient::LoopbackLogin(SignInProvider provider, const std::st
         }
         AnswerBrowser(browser.s, response.IsSuccess() ? "ok" : "failed");
         if (!response.IsSuccess()) ThrowStatus(response.status);
-        return LoginSession::FromJson(ParseJson(response.body));
+        return SessionFrom(response);
     }
 }
 
@@ -385,13 +395,13 @@ LoginSession AccountClient::RedeemCode(const std::string& code, const std::strin
     HttpResponse response =
         Post("auth/token", {{"code", code}, {"codeVerifier", codeVerifier}, {"rememberMe", true}}, cancel);
     if (!response.IsSuccess()) ThrowStatus(response.status);
-    return LoginSession::FromJson(ParseJson(response.body));
+    return SessionFrom(response);
 }
 
 LoginSession AccountClient::Refresh(const std::string& refreshToken, const CancelToken& cancel) {
     HttpResponse response = Post("auth/refresh", {{"refreshToken", refreshToken}}, cancel);
     if (!response.IsSuccess()) ThrowStatus(response.status);
-    return LoginSession::FromJson(ParseJson(response.body));
+    return SessionFrom(response);
 }
 
 void AccountClient::RevokeRefresh(const std::string& refreshToken, const CancelToken& cancel) {

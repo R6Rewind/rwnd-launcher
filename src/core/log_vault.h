@@ -29,7 +29,8 @@ struct CrashBundles {
     fs::path withDump;
 };
 inline constexpr const wchar_t* DumpName = L"rwnd-crash.dmp";
-std::optional<CrashBundles> SealCrash(const fs::path& root, std::optional<uint32_t> exitCode);
+std::optional<CrashBundles> SealCrash(const fs::path& root, std::optional<uint32_t> exitCode,
+                                      const std::string& reason = "crash");
 std::string ExitCodeText(uint32_t code);
 
 Bytes Encrypt(const std::vector<std::pair<std::string, Bytes>>& files, const Json& header, const ProfileKey& key);

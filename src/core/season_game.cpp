@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <set>
 
+#include "core/depot_state.h"
 #include "core/instance_folders.h"
 #include "core/season_names.h"
 
@@ -125,6 +126,11 @@ BuildCheck Check(const Target& target, const std::wstring& folder, const CancelT
         if (!FileExists(root / L"datapc64.forge")) {
             unfinished.title = "Game files missing";
             unfinished.reason = "Download it again.";
+            return unfinished;
+        }
+        if (depot_state::Unfinished(root)) {
+            unfinished.title = "Download not finished";
+            unfinished.reason = "Finish the download, then press Play.";
             return unfinished;
         }
     } catch (const Error& e) {

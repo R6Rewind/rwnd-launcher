@@ -57,7 +57,10 @@ private:
     void Observe(void* process, Guid id, std::string displayName, Guid sessionId, fs::path root,
                  bool paraBellum = true);
     Json PlayShadowLegacy(Guid id, const CancelToken& cancel);
-    void QueueGameCrash(Guid account, const std::string& name, const fs::path& root, std::optional<uint32_t> exitCode);
+    void QueueGameCrash(Guid account, const std::string& name, const fs::path& root, std::optional<uint32_t> exitCode,
+                        const std::string& kind = "crash");
+    void LaunchFailed(Guid account, const std::string& name, const fs::path& root, std::optional<uint32_t> exitCode,
+                      bool canceled);
     Json ResolveCrash(const Json& params, const CancelToken& cancel);
     void PreviewNext();
 
@@ -81,6 +84,7 @@ private:
 
     std::mutex crashMutex_;
     std::map<Guid, crash_reports::Pending> unsavedCrashReports_;
+    std::map<Guid, int64_t> launchReportOffered_;
     std::set<Guid> resolvingCrashReports_;
 
     std::mutex steamMutex_;

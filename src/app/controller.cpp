@@ -1272,7 +1272,10 @@ void Controller::Register() {
                 if (crash_reports::UnexpectedExit(e.code, FileExists(root / log_vault::DumpName)))
                     QueueGameCrash(id, profile.displayName, root, e.code);
                 else
-                    log_vault::Seal(root, "launch-failed", e.code);
+                    LaunchFailed(id, profile.displayName, root, e.code, false);
+                throw;
+            } catch (const Error& e) {
+                LaunchFailed(id, profile.displayName, root, std::nullopt, e.kind == ErrorKind::Canceled);
                 throw;
             } catch (...) {
                 log_vault::Seal(root, "launch-failed");
@@ -1864,11 +1867,32 @@ void Controller::Register() {
         true);
 }
 
+void Controller::LaunchFailed(Guid account, const std::string& name, const fs::path& root, std::optional<uint32_t> code,
+                              bool canceled) {
+    bool offer = false;
+    if (!canceled) {
+        std::lock_guard lock(crashMutex_);
+        const int64_t now = UtcNowTicks();
+        auto last = launchReportOffered_.find(account);
+        if (last == launchReportOffered_.end() || now - last->second >= 600 * TicksPerSecond || now < last->second) {
+            launchReportOffered_[account] = now;
+            offer = true;
+        }
+    }
+    if (offer)
+        QueueGameCrash(account, name, root, code, "launch-failed");
+    else
+        log_vault::Seal(root, "launch-failed", code);
+}
+
 void Controller::QueueGameCrash(Guid account, const std::string& name, const fs::path& root,
-                                std::optional<uint32_t> code) {
-    crash_reports::Pending report{Guid::New(), account, name, code, {}};
-    auto bundles = log_vault::SealCrash(root, code);
-    if (bundles) report.bundles = std::move(*bundles);
+                                std::optional<uint32_t> code, const std::string& kind) {
+    crash_reports::Pending report{Guid::New(), account, name, code, {}, kind};
+    auto bundles = log_vault::SealCrash(root, code, kind);
+    if (bundles)
+        report.bundles = std::move(*bundles);
+    else if (kind != "crash")
+        return;
     {
         std::lock_guard lock(crashMutex_);
         try {
@@ -2019,7 +2043,8 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
         std::shared_lock playing(retention::PlayLock());
         step("Preparing game folder",
              "Linking " + profile.displayName + "'s Shadow Legacy copy. The first launch can take a minute.");
-        fs::path root = sl_play::Prepare(source, instances, id);
+        sl_play::CopySync synced;
+        fs::path root = sl_play::Prepare(source, instances, id, &synced);
         std::string namesLine;
         if (auto moved = season_names::MoveOldNames(root)) {
             std::lock_guard lock(crashMutex_);
@@ -2100,7 +2125,10 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             if (crash_reports::UnexpectedExit(e.code, FileExists(root / log_vault::DumpName)))
                 QueueGameCrash(id, profile.displayName, root, e.code);
             else
-                log_vault::Seal(root, "launch-failed", e.code);
+                LaunchFailed(id, profile.displayName, root, e.code, false);
+            throw;
+        } catch (const Error& e) {
+            LaunchFailed(id, profile.displayName, root, std::nullopt, e.kind == ErrorKind::Canceled);
             throw;
         } catch (...) {
             log_vault::Seal(root, "launch-failed");

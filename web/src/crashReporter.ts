@@ -9,6 +9,7 @@ interface CrashReport {
     hasDump: boolean;
     canSend: boolean;
     bundleAvailable: boolean;
+    kind?: 'crash'|'launch-failed';
 }
 
 interface Resolution {
@@ -18,12 +19,14 @@ interface Resolution {
 
 function crashDialog(report: CrashReport, finish: (result: Resolution) => void): HTMLDialogElement {
     const canSend = report.canSend && report.bundleAvailable;
+    const launch = report.kind === 'launch-failed';
     const send = h('button.btn.primary', {type : 'button', autofocus : canSend}, 'Send report') as HTMLButtonElement;
     const cancel = h('button.btn.glass', {type : 'button', autofocus : !canSend}, canSend ? 'Cancel' : 'Close') as
                    HTMLButtonElement;
     show(send, canSend);
     const detail = h('p', {id : 'crash-description'},
                      !canSend         ? 'Any available crash files stay on this PC.'
+                     : launch         ? 'Send the log to help fix this.'
                      : report.hasDump ? 'Send a crash report to help fix this.'
                                       : 'Send the crash log to help fix this.');
     const status = h('p.crash-status', {role : 'status', 'aria-live' : 'polite'});
@@ -39,7 +42,8 @@ function crashDialog(report: CrashReport, finish: (result: Resolution) => void):
     marker.setAttribute('aria-hidden', 'true');
     const dialog =
         h('dialog.crash-dialog', {'aria-labelledby' : 'crash-title', 'aria-describedby' : 'crash-description'},
-          h('div.crash-heading', marker, h('div', h('h1', {id : 'crash-title'}, 'Game crashed'), detail)),
+          h('div.crash-heading', marker,
+            h('div', h('h1', {id : 'crash-title'}, launch ? 'Game could not connect' : 'Game crashed'), detail)),
           report.displayName || report.exitCode
               ? h('div.crash-session', report.displayName ? h('span.crash-account', report.displayName) : null,
                   report.exitCode ? h('span.crash-exit', 'Exit code ', h('code', report.exitCode)) : null)
@@ -95,7 +99,8 @@ export function startCrashReporter(notify: (message: string) => void) {
             dialog.remove();
             active = null;
             showNext();
-            if (result.sent) notify(result.reportId ? 'Crash report sent · ' + result.reportId : 'Crash report sent.');
+            const what = next.kind === 'launch-failed' ? 'Report sent' : 'Crash report sent';
+            if (result.sent) notify(result.reportId ? what + ' · ' + result.reportId : what + '.');
         });
         active = dialog;
         document.body.append(dialog);

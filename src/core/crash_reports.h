@@ -14,6 +14,7 @@ struct Pending {
     std::string displayName;
     std::optional<uint32_t> exitCode;
     log_vault::CrashBundles bundles;
+    std::string kind = "crash";
 
     Json ForUi() const;
 };

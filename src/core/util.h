@@ -107,6 +107,8 @@ constexpr int64_t FileTimeEpochTicks = 504'911'232'000'000'000;
 int64_t UtcNowTicks();
 std::optional<int64_t> ParseIsoTicks(std::string_view text);
 std::string FormatIsoTicks(int64_t ticks);
+std::optional<int64_t> ParseHttpDateTicks(std::string_view text);
+std::string FormatHttpDateTicks(int64_t ticks);
 std::string FormatLocalDate(int64_t utcTicks);
 
 class CancelToken {
