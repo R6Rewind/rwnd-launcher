@@ -165,10 +165,14 @@ Json ProfileKey::ToJson() const {
 }
 
 const std::vector<std::wstring>& Names() {
-    static const std::vector<std::wstring> names = {
-        L"rewind.log",        L"rewind-native-route.log",     L"rewind-overlay.log",
-        L"rewind-steam.log",  L"RWND-Parabellum-physics.log", L"rewind-session.json",
-        L"rewind-content.log"};
+    static const std::vector<std::wstring> names = {L"rewind.log",
+                                                    L"rewind-native-route.log",
+                                                    L"rewind-overlay.log",
+                                                    L"rewind-steam.log",
+                                                    L"RWND-Parabellum-physics.log",
+                                                    L"rewind-session.json",
+                                                    L"rewind-content.log",
+                                                    L"rwnd-ac.log"};
     return names;
 }
 
@@ -271,12 +275,13 @@ static std::optional<CrashBundles> SealFiles(const fs::path& root, const std::st
         };
 
         for (const auto& name : Names()) {
-            if (crash && name == L"rewind-session.json") continue;
+            if (crash && (name == L"rewind-session.json" || name == L"rwnd-ac.log")) continue;
             addFile(name, crash ? 512ULL * 1024 : MaxFile, true);
         }
 
         if (crash && files.empty()) {
-            auto text = "RWND recorded an unexpected game exit";
+            auto text = reason == "launch-failed" ? "The game did not connect to RWND"
+                                                  : "RWND recorded an unexpected game exit";
             Bytes data(text, text + std::strlen(text));
             list.push_back({{"name", "rewind-native-route.log"},
                             {"size", data.size()},
@@ -333,7 +338,8 @@ std::optional<fs::path> Seal(const fs::path& root, const std::string& reason, st
     return saved ? std::optional(saved->log) : std::nullopt;
 }
 
-std::optional<CrashBundles> SealCrash(const fs::path& root, std::optional<uint32_t> exitCode) {
-    return SealFiles(root, "crash", exitCode, true);
+std::optional<CrashBundles> SealCrash(const fs::path& root, std::optional<uint32_t> exitCode,
+                                      const std::string& reason) {
+    return SealFiles(root, reason, exitCode, true);
 }
 }

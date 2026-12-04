@@ -18,6 +18,11 @@ struct LoginSession {
     std::string displayName;
     std::optional<std::string> refreshToken;
     std::optional<int64_t> refreshExpiresAt;
+    int64_t clockSkew = 0;
+    int64_t LocalExpiresAt() const { return expiresAt + clockSkew; }
+    std::optional<int64_t> LocalRefreshExpiresAt() const {
+        return refreshExpiresAt ? std::optional(*refreshExpiresAt + clockSkew) : std::nullopt;
+    }
     bool operator==(const LoginSession&) const = default;
     static LoginSession FromJson(const Json& json);
     Json ToJson() const;

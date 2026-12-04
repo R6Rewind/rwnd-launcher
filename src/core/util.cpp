@@ -431,6 +431,49 @@ std::optional<int64_t> ParseIsoTicks(std::string_view text) {
     return UnixEpochTicks + seconds * TicksPerSecond + fraction;
 }
 
+std::optional<int64_t> ParseHttpDateTicks(std::string_view text) {
+    static constexpr const char* Months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    std::string s = Trim(text);
+    if (s.size() != 29 || s[3] != ',' || s[4] != ' ' || s[7] != ' ' || s[11] != ' ' || s[16] != ' ' || s[19] != ':' ||
+        s[22] != ':' || s.substr(25) != " GMT")
+        return std::nullopt;
+    auto number = [&](size_t at, size_t count) -> int {
+        int out = 0;
+        for (size_t i = 0; i < count; i++) {
+            char c = s[at + i];
+            if (c < '0' || c > '9') return -1;
+            out = out * 10 + (c - '0');
+        }
+        return out;
+    };
+    int day = number(5, 2), year = number(12, 4), hour = number(17, 2), minute = number(20, 2), second = number(23, 2);
+    int month = 0;
+    for (int i = 0; i < 12; i++)
+        if (s.compare(8, 3, Months[i]) == 0) month = i + 1;
+    if (month == 0 || day < 1 || day > 31 || year < 1970 || hour < 0 || hour > 23 || minute < 0 || minute > 59 ||
+        second < 0 || second > 60)
+        return std::nullopt;
+    int64_t days = DaysFromCivil(year, static_cast<unsigned>(month), static_cast<unsigned>(day));
+    return UnixEpochTicks + (days * 86400 + hour * 3600 + minute * 60 + std::min(second, 59)) * TicksPerSecond;
+}
+
+std::string FormatHttpDateTicks(int64_t ticks) {
+    static constexpr const char* Months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static constexpr const char* Days[] = {"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"};
+    int64_t seconds = (ticks - UnixEpochTicks) / TicksPerSecond;
+    int64_t days = seconds / 86400, rest = seconds % 86400;
+    int64_t y;
+    unsigned m, d;
+    CivilFromDays(days, y, m, d);
+    char buffer[40];
+    snprintf(buffer, sizeof buffer, "%s, %02u %s %04lld %02lld:%02lld:%02lld GMT", Days[days % 7], d, Months[m - 1],
+             static_cast<long long>(y), static_cast<long long>(rest / 3600), static_cast<long long>(rest / 60 % 60),
+             static_cast<long long>(rest % 60));
+    return buffer;
+}
+
 std::string FormatIsoTicks(int64_t ticks) {
     int64_t unix = ticks - UnixEpochTicks;
     int64_t seconds = unix >= 0 ? unix / TicksPerSecond : -((-unix + TicksPerSecond - 1) / TicksPerSecond);

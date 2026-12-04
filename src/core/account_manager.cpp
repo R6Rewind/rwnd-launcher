@@ -77,7 +77,7 @@ void AccountManager::UpdateIdentity(const PlayerProfile& profile) {
 bool AccountManager::CanSignInSilently(const Guid& id) const {
     std::lock_guard lock(bookMutex_);
     int64_t now = UtcNowTicks();
-    if (auto it = sessions_.find(id); it != sessions_.end() && it->second.expiresAt > now + 60 * TicksPerSecond)
+    if (auto it = sessions_.find(id); it != sessions_.end() && it->second.LocalExpiresAt() > now + 60 * TicksPerSecond)
         return true;
     auto account = book_.Find(id);
     return account && account->refreshToken && account->refreshExpiresAt && *account->refreshExpiresAt > now;
@@ -124,7 +124,7 @@ void AccountManager::Keep(const LoginSession& session, const CancelToken& cancel
     PlayerProfile profile = api_.Me(session);
     if (profile.id != session.playerId) Throw(ErrorKind::InvalidData, "The login profile does not match the account.");
     if (session.refreshToken && (Trim(*session.refreshToken).empty() || !session.refreshExpiresAt ||
-                                 *session.refreshExpiresAt <= UtcNowTicks()))
+                                 *session.LocalRefreshExpiresAt() <= UtcNowTicks()))
         Throw(ErrorKind::InvalidData, "The API returned an invalid remembered login credential.");
     std::lock_guard gate(refreshGate_);
     cancel.ThrowIfCanceled();
@@ -136,8 +136,8 @@ void AccountManager::Keep(const LoginSession& session, const CancelToken& cancel
     {
         std::lock_guard lock(bookMutex_);
         auto selected = book_.Selected();
-        book_.Upsert(
-            {profile.id, profile.displayName, profile.avatarUrl, session.refreshToken, session.refreshExpiresAt});
+        book_.Upsert({profile.id, profile.displayName, profile.avatarUrl, session.refreshToken,
+                      session.LocalRefreshExpiresAt()});
         if (!select && selected) book_.Select(*selected);
         Save();
         sessions_[session.playerId] = session;
@@ -172,7 +172,7 @@ LoginSession AccountManager::SessionCore(const Guid& id, const CancelToken& canc
     {
         std::lock_guard lock(bookMutex_);
         if (auto it = sessions_.find(id);
-            it != sessions_.end() && it->second.expiresAt > UtcNowTicks() + 60 * TicksPerSecond)
+            it != sessions_.end() && it->second.LocalExpiresAt() > UtcNowTicks() + 60 * TicksPerSecond)
             return it->second;
         auto found = book_.Find(id);
         if (!found) Throw(ErrorKind::InvalidOperation, "Unknown account.");
@@ -193,20 +193,19 @@ LoginSession AccountManager::SessionCore(const Guid& id, const CancelToken& canc
         }
         throw;
     }
-    int64_t now = UtcNowTicks();
-    if (renewed.playerId != id || !renewed.refreshToken || Trim(*renewed.refreshToken).empty() ||
-        !renewed.refreshExpiresAt || *renewed.refreshExpiresAt <= now || Trim(renewed.token).empty() ||
-        renewed.expiresAt <= now)
+    if (renewed.playerId != id || !renewed.refreshToken || Trim(*renewed.refreshToken).empty())
         Throw(ErrorKind::InvalidData, "The API returned an invalid remembered login response.");
     std::lock_guard lock(bookMutex_);
     auto selected = book_.Selected();
     RememberedAccount rotated = account;
     if (auto current = book_.Find(id)) rotated = *current;
     rotated.refreshToken = renewed.refreshToken;
-    rotated.refreshExpiresAt = renewed.refreshExpiresAt;
+    rotated.refreshExpiresAt = renewed.LocalRefreshExpiresAt().value_or(UtcNowTicks() + 86400LL * TicksPerSecond);
     book_.Upsert(rotated);
     if (selected) book_.Select(*selected);
     Save();
+    if (Trim(renewed.token).empty() || renewed.LocalExpiresAt() <= UtcNowTicks())
+        Throw(ErrorKind::InvalidData, "The API returned an invalid remembered login response.");
     sessions_[id] = renewed;
     return renewed;
 }

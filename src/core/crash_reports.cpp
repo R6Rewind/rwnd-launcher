@@ -26,7 +26,8 @@ Json Pending::ForUi() const {
             {"exitCode", exitCode ? Json(log_vault::ExitCodeText(*exitCode)) : Json(nullptr)},
             {"hasDump", log && BundleAvailable(bundles.withDump)},
             {"canSend", log},
-            {"bundleAvailable", log}};
+            {"bundleAvailable", log},
+            {"kind", kind}};
 }
 
 bool UnexpectedExit(std::optional<uint32_t> code, bool hasDump) {
@@ -43,7 +44,8 @@ void Save(const fs::path& directory, const Pending& report) {
                                     {"exitCode", report.exitCode ? Json(*report.exitCode) : Json(nullptr)},
                                     {"log", Narrow(report.bundles.log.wstring())},
                                     {"withDump", Narrow(report.bundles.withDump.wstring())},
-                                    {"created", UtcNowTicks()}}));
+                                    {"created", UtcNowTicks()},
+                                    {"kind", report.kind}}));
     MoveReplace(temporary, target);
 }
 
@@ -65,7 +67,8 @@ std::optional<Pending> Load(const fs::path& directory, const Guid& id) {
                        GetString(json, "displayName").value_or("Parabellum"),
                        code && *code >= 0 && *code <= UINT32_MAX ? std::optional(static_cast<uint32_t>(*code))
                                                                  : std::nullopt,
-                       {Widen(GetString(json, "log").value_or("")), Widen(GetString(json, "withDump").value_or(""))}};
+                       {Widen(GetString(json, "log").value_or("")), Widen(GetString(json, "withDump").value_or(""))},
+                       GetString(json, "kind") == "launch-failed" ? "launch-failed" : "crash"};
     } catch (const Error&) {
         return std::nullopt;
     }
