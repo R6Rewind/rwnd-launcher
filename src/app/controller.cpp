@@ -2041,6 +2041,10 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
                               [manager, id](const CancelToken& c) { return manager->Session(id, c).token; });
         game_dlls::RemoveDownloads(InstanceFolders::DataDirectory());
         std::shared_lock playing(retention::PlayLock());
+        step("Checking textures", "The first check can take a minute.");
+        const season_game::TextureCheck textures =
+            season_game::CheckTextures(target, source, instances.parent_path() / L"texture-check.json", cancel);
+        if (textures.baseEmpty) Throw(ErrorKind::InvalidOperation, play_content::RepairMessage);
         step("Preparing game folder",
              "Linking " + profile.displayName + "'s Shadow Legacy copy. The first launch can take a minute.");
         sl_play::CopySync synced;
@@ -2087,7 +2091,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             Preferences prefs = Prefs();
             SeasonPrefs season;
             if (auto it = prefs.seasons.find(target.id); it != prefs.seasons.end()) season = it->second;
-            first_run::Size size = first_run::ParseSize(season.downloadSize);
+            first_run::Size size = season_game::Smaller(first_run::ParseSize(season.downloadSize), textures.onDisk);
             if (size != first_run::Size::Full || season.mouseMultiplier || season.fpsLimit) {
                 try {
                     fs::path settingsIni = KnownFolder(&FOLDERID_Documents) / L"My Games" / L"Rainbow Six - Siege" /
@@ -2138,7 +2142,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
         std::thread([this, game, id, name = profile.displayName, root] {
             Observe(game.process, id, name, game.sessionId, root, false);
         }).detach();
-        return {{"displayName", profile.displayName}};
+        return {{"displayName", profile.displayName}, {"texturesRemoved", textures.removed + textures.failed}};
     } catch (const Error& e) {
         if (IsDiskFull(e)) Throw(e.kind, play_content::DiskFullMessage, e.status);
         if (e.kind == ErrorKind::Http && (e.status == 401 || e.status == 403)) {

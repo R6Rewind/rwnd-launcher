@@ -3,10 +3,12 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 #include "core/depot_state.h"
 #include "core/instance_folders.h"
+#include "core/json.h"
 #include "core/season_names.h"
 
 namespace rwnd::season_game {
@@ -230,6 +232,133 @@ first_run::UninstallPlan UninstallFiles(const Target& target, const fs::path& ro
     if (!IEquals(TrimEndSeparator(root.wstring()), TrimEndSeparator(PathRoot(root).wstring())))
         plan.folders.push_back(root);
     return plan;
+}
+
+namespace {
+struct Stamp {
+    uint64_t size = 0, written = 0;
+};
+std::optional<Stamp> StampOf(const fs::path& file) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(LongPath(file).c_str(), GetFileExInfoStandard, &a)) return std::nullopt;
+    if (a.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return std::nullopt;
+    return Stamp{(static_cast<uint64_t>(a.nFileSizeHigh) << 32) | a.nFileSizeLow,
+                 (static_cast<uint64_t>(a.ftLastWriteTime.dwHighDateTime) << 32) | a.ftLastWriteTime.dwLowDateTime};
+}
+std::string StampText(const Stamp& s) {
+    return std::to_string(s.size) + ":" + std::to_string(s.written);
+}
+}
+
+bool TextureLooksEmpty(const fs::path& file) {
+    HANDLE h = CreateFileW(LongPath(file).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    int zero = 0;
+    if (GetFileSizeEx(h, &size) && static_cast<uint64_t>(size.QuadPart) >= TextureMinSize) {
+        std::vector<uint8_t> buffer(TextureWindow);
+        const uint64_t last = static_cast<uint64_t>(size.QuadPart) - TextureWindow;
+        for (int i = 0; i < TextureWindows && zero < TextureEmptyAt; i++) {
+            LARGE_INTEGER at{};
+            at.QuadPart = static_cast<LONGLONG>(last * static_cast<uint64_t>(i) / (TextureWindows - 1));
+            DWORD read = 0;
+            if (!SetFilePointerEx(h, at, nullptr, FILE_BEGIN) ||
+                !ReadFile(h, buffer.data(), static_cast<DWORD>(TextureWindow), &read, nullptr) ||
+                read != TextureWindow) {
+                zero = 0;
+                break;
+            }
+            if (std::all_of(buffer.begin(), buffer.end(), [](uint8_t b) { return b == 0; })) zero++;
+        }
+    }
+    CloseHandle(h);
+    return zero >= TextureEmptyAt;
+}
+
+std::string TextureCheck::Line() const {
+    return "textures checked=" + std::to_string(checked) + " known=" + std::to_string(known) +
+           " removed=" + std::to_string(removed) + " failed=" + std::to_string(failed) +
+           " base=" + (baseEmpty ? "empty" : "ok") + " disk=" + first_run::SizeName(onDisk);
+}
+
+first_run::Size Smaller(first_run::Size a, first_run::Size b) {
+    return static_cast<int>(a) > static_cast<int>(b) ? a : b;
+}
+
+first_run::Size SizeOnDisk(const Target& target, const fs::path& root) {
+    bool tier1 = true, tier23 = true;
+    for (auto& e : target.files) {
+        int tier = Tier(FileName(e.path));
+        if (tier < 1 || FileExists(root / e.path)) continue;
+        (tier == 1 ? tier1 : tier23) = false;
+    }
+    return !tier1 ? first_run::Size::Small : !tier23 ? first_run::Size::Medium : first_run::Size::Full;
+}
+
+TextureCheck CheckTextures(const Target& target, const fs::path& root, const fs::path& cacheFile,
+                           const CancelToken& cancel) {
+    TextureCheck result;
+    const std::string folder = Narrow(root.wstring());
+    std::map<std::string, std::string> known, good;
+    try {
+        if (FileExists(cacheFile)) {
+            Json j = ParseJson(ReadAllText(cacheFile));
+            const Json* files = j.is_object() ? Field(j, "files") : nullptr;
+            if (GetString(j, "folder") == folder && files && files->is_object())
+                for (auto& [name, stamp] : files->items())
+                    if (stamp.is_string()) known[name] = stamp.get<std::string>();
+        }
+    } catch (const Error& e) {
+        if (e.kind == ErrorKind::Canceled) throw;
+        known.clear();
+    }
+    std::optional<first_run::Size> cap;
+    for (auto& file : ListFiles(root, L"*_textures*.forge")) {
+        cancel.ThrowIfCanceled();
+        const std::wstring lower = ToLowerW(file.filename().wstring());
+        const int tier = Tier(lower);
+        if (tier < 0) continue;
+        auto stamp = StampOf(file);
+        if (!stamp || stamp->size < TextureMinSize) continue;
+        const std::string name = Narrow(lower), text = StampText(*stamp);
+        if (auto it = known.find(name); it != known.end() && it->second == text) {
+            result.known++;
+            good[name] = text;
+            continue;
+        }
+        result.checked++;
+        if (!TextureLooksEmpty(file)) {
+            good[name] = text;
+            continue;
+        }
+        if (tier == 0) {
+            result.baseEmpty = true;
+            continue;
+        }
+        try {
+            DeleteFileIfExists(file);
+            result.removed++;
+        } catch (const Error& e) {
+            if (e.kind == ErrorKind::Canceled) throw;
+            result.failed++;
+            const first_run::Size below = tier == 1 ? first_run::Size::Small : first_run::Size::Medium;
+            cap = cap ? Smaller(*cap, below) : below;
+        }
+    }
+    if (result.checked > 0 || good.size() != known.size()) {
+        try {
+            Json files = Json::object();
+            for (auto& [name, stamp] : good) files[name] = stamp;
+            CreateDirectories(cacheFile.parent_path());
+            WriteAllText(cacheFile, ToJson(Json{{"folder", folder}, {"files", files}}));
+        } catch (const Error& e) {
+            if (e.kind == ErrorKind::Canceled) throw;
+        }
+    }
+    result.onDisk = SizeOnDisk(target, root);
+    if (cap) result.onDisk = Smaller(result.onDisk, *cap);
+    return result;
 }
 
 }

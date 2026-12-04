@@ -42,4 +42,20 @@ std::string MissingFileList(std::span<const game_files::Entry> missing);
 std::vector<fs::path> SwitchDownFiles(const Target& target, const fs::path& root, first_run::Size size);
 first_run::UninstallPlan UninstallFiles(const Target& target, const fs::path& root);
 
+inline constexpr uint64_t TextureWindow = 64 * 1024;
+inline constexpr int TextureWindows = 24;
+inline constexpr int TextureEmptyAt = 2;
+inline constexpr uint64_t TextureMinSize = 1u << 20;
+bool TextureLooksEmpty(const fs::path& file);
+struct TextureCheck {
+    int checked = 0, known = 0, removed = 0, failed = 0;
+    bool baseEmpty = false;
+    first_run::Size onDisk = first_run::Size::Full;
+    std::string Line() const;
+};
+TextureCheck CheckTextures(const Target& target, const fs::path& root, const fs::path& cacheFile,
+                           const CancelToken& cancel = CancelToken::None());
+first_run::Size SizeOnDisk(const Target& target, const fs::path& root);
+first_run::Size Smaller(first_run::Size a, first_run::Size b);
+
 }

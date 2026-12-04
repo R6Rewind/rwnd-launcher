@@ -1476,15 +1476,25 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         });
         const offProfile = on('play.profile', (p: Profile) => showProfile(p));
         try {
-            const result = await rpc<{displayName : string}>('seasons.play', {id, season : season.id});
-            shell.showToast(`${result.displayName} connected.`);
+            const result =
+                await rpc<{displayName : string; texturesRemoved?: number}>('seasons.play', {id, season : season.id});
+            if (result.texturesRemoved)
+                shell.showToast('Damaged textures removed. Repair to get them back.', {
+                    label : 'Repair',
+                    run : () => shell.showGameSetup(true, true, {season : season.id, name : season.name})
+                });
+            else
+                shell.showToast(`${result.displayName} connected.`);
         } catch (e) {
             if (kindOf(e) === 'loginRequired')
                 needsSignIn = true;
             else if (isCanceled(e))
                 shell.showToast('The launch was cancelled or timed out. Try again.');
             else if (messageOf(e) === REPAIR_MESSAGE)
-                shell.showToast(REPAIR_MESSAGE, {label : 'Repair', run : () => shell.showGameSetup(true, true)});
+                shell.showToast(REPAIR_MESSAGE, {
+                    label : 'Repair',
+                    run : () => shell.showGameSetup(true, true, {season : season.id, name : season.name})
+                });
             else if (messageOf(e) === CLOCK_MESSAGE)
                 shell.showToast(CLOCK_MESSAGE,
                                 {label : 'Open Date & time', run : () => { void rpc('shell.openDateTime'); }});
