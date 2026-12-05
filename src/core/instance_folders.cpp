@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "core/json.h"
+#include "core/retention.h"
 #include "core/season_names.h"
 
 namespace rwnd {
@@ -214,6 +215,7 @@ fs::path InstanceFolders::Prepare(const fs::path& source, const fs::path& instan
         if (!same)
             Throw(ErrorKind::InvalidData,
                   "This account instance belongs to another game installation. Keep the original game path selected.");
+        MakePrivateMutableFiles(destination);
         RequirePrivateMutableFiles(destination);
         return destination;
     }
@@ -243,30 +245,78 @@ fs::path InstanceFolders::Prepare(const fs::path& source, const fs::path& instan
     return destination;
 }
 
+static DWORD LinkCount(const fs::path& file) {
+    HANDLE handle =
+        CreateFileW(LongPath(file).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) ThrowLastError("Cannot read " + Narrow(file.wstring()));
+    BY_HANDLE_FILE_INFORMATION info;
+    BOOL ok = GetFileInformationByHandle(handle, &info);
+    CloseHandle(handle);
+    if (!ok) ThrowLastError("Cannot read " + Narrow(file.wstring()));
+    return info.nNumberOfLinks;
+}
+
+static bool Mutable(const fs::path& file) {
+    std::wstring name = file.filename().wstring();
+    return !IEquals(file.extension().wstring(), L".forge") || IEquals(name, L"datapc64.forge");
+}
+
+static void RequirePrivateBelow(const fs::path& directory, const fs::path& top) {
+    InstanceFolders::RequireNoReparse(directory);
+    for (auto& entry : ListEntries(directory)) {
+        InstanceFolders::RequireNoReparse(entry);
+        if (DirExists(entry)) {
+            std::wstring name = entry.filename().wstring();
+            if (name == L"sounddata" || name == L"videos") continue;
+            RequirePrivateBelow(entry, top);
+            continue;
+        }
+        if (!Mutable(entry)) continue;
+        if (LinkCount(entry) != 1)
+            Throw(ErrorKind::InvalidData,
+                  "A mutable instance file is shared through a hardlink. Refusing to update it: " +
+                      Narrow(entry.lexically_relative(top).wstring()));
+    }
+}
+
 void InstanceFolders::RequirePrivateMutableFiles(const fs::path& directory) {
+    RequirePrivateBelow(directory, directory);
+}
+
+int InstanceFolders::MakePrivateMutableFiles(const fs::path& directory) {
+    int fixed = 0;
     RequireNoReparse(directory);
     for (auto& entry : ListEntries(directory)) {
         RequireNoReparse(entry);
         if (DirExists(entry)) {
             std::wstring name = entry.filename().wstring();
             if (name == L"sounddata" || name == L"videos") continue;
-            RequirePrivateMutableFiles(entry);
+            fixed += MakePrivateMutableFiles(entry);
             continue;
         }
-        std::wstring name = entry.filename().wstring();
-        if (IEquals(entry.extension().wstring(), L".forge") && !IEquals(name, L"datapc64.forge")) continue;
-        HANDLE handle =
-            CreateFileW(LongPath(entry).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        nullptr, OPEN_EXISTING, 0, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) ThrowLastError("Cannot read " + Narrow(entry.wstring()));
-        BY_HANDLE_FILE_INFORMATION info;
-        BOOL ok = GetFileInformationByHandle(handle, &info);
-        CloseHandle(handle);
-        if (!ok) ThrowLastError("Cannot read " + Narrow(entry.wstring()));
-        if (info.nNumberOfLinks != 1)
-            Throw(ErrorKind::InvalidData,
-                  "A mutable instance file is shared through a hardlink. Refusing to update it.");
+        if (!Mutable(entry) || LinkCount(entry) == 1) continue;
+        if (retention::IsStagingLeftover(entry.filename().wstring())) {
+            DeleteFileIfExists(entry);
+            fixed++;
+            continue;
+        }
+        if (FileLength(entry) > MaxPrivateCopy) continue;
+        fs::path temporary = entry.wstring() + L".rwnd-private-" + Widen(Guid::New().N());
+        try {
+            CopyFileTo(entry, temporary, false);
+            if (!MoveFileExW(LongPath(temporary).c_str(), LongPath(entry).c_str(), MOVEFILE_REPLACE_EXISTING))
+                ThrowLastError("Cannot replace " + Narrow(entry.wstring()));
+        } catch (...) {
+            try {
+                DeleteFileIfExists(temporary);
+            } catch (...) {
+            }
+            throw;
+        }
+        fixed++;
     }
+    return fixed;
 }
 
 std::string InstanceProcess::ToJson() const {

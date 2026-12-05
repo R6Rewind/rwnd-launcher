@@ -37,6 +37,8 @@ public:
     static bool Within(const std::wstring& path, const std::wstring& parent);
     static void RequireNoReparse(const fs::path& path);
     static void RequirePrivateMutableFiles(const fs::path& directory);
+    static constexpr uint64_t MaxPrivateCopy = 1ull << 30;
+    static int MakePrivateMutableFiles(const fs::path& directory);
     static void MakeHardLink(const fs::path& newFile, const fs::path& existingFile);
 };
 
