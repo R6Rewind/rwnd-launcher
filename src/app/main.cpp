@@ -61,7 +61,7 @@ int RelaunchElevated(const std::vector<std::wstring>& args) {
     return 1;
 }
 
-int Uninstall(bool owns, bool silent) {
+int Uninstall(bool owns, bool silent, bool picked = false) {
     if (silent) {
         if (!owns) return 1;
         try {
@@ -76,7 +76,8 @@ int Uninstall(bool owns, bool silent) {
         Message(L"Close RWND SL before uninstalling it.", caption);
         return 1;
     }
-    if (MessageBoxW(
+    if (!picked &&
+        MessageBoxW(
             nullptr,
             L"Uninstall RWND SL?\n\nYour game folders are not touched. Saved logins and each account's game copy stay in your local app data so a reinstall picks up where you left off.",
             caption, MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
@@ -228,6 +229,7 @@ int Run(std::vector<std::wstring> args) {
     try {
         if (Is(args, {L"--uninstall"}) || Is(args, {L"--uninstall", L"--silent"}))
             return Uninstall(owns, args.size() == 2);
+        if (Is(args, {L"--uninstall", L"--picked"})) return Uninstall(owns, false, true);
         bool tray = Is(args, {L"--tray"});
         if (!owns && !setup) {
             if (!tray) BringExistingToFront();

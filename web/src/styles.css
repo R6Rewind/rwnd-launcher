@@ -483,6 +483,20 @@ input { font: inherit; outline: none; }
 .gear-panel .item { display: flex; align-items: center; width: 100%; }
 .gear-panel .item .icon { width: 36px; }
 .gear-panel .item .strong { font-size: 15px; margin-left: 12px; }
+.uninstall-dialog { width: 460px; }
+.uninstall-list { display: flex; flex-direction: column; margin-top: 14px; max-height: 330px; overflow-y: auto; }
+.uninstall-row { padding: 10px 2px; border-top: 1px solid var(--glass-edge); }
+.uninstall-row:first-child { border-top: none; }
+.uninstall-top { display: flex; align-items: center; }
+.uninstall-top .check, .uninstall-top .strong { flex: 1; min-width: 0; font-size: 15px; }
+.uninstall-size { flex: none; margin-left: 12px; font-size: 14px; }
+.uninstall-path { margin: 3px 0 0 28px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uninstall-row.confirm .uninstall-path { margin-left: 0; color: var(--text); white-space: normal; overflow-wrap: anywhere; }
+.uninstall-why { margin: 3px 0 0 28px; font-size: 13px; color: var(--bad); }
+.uninstall-note { margin-top: 12px; font-size: 14px; }
+.uninstall-note:empty { display: none; }
+.uninstall-note.bad { color: var(--bad); }
+.uninstall-progress { margin-top: 16px; }
 .size-dialog { width: 980px; padding: 30px 36px 34px; }
 .size-dialog .size-main { width: auto; margin: 0; align-self: stretch; }
 .fps-box { width: 76px; height: 36px; flex: none; margin-right: 12px; }

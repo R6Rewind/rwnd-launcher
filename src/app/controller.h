@@ -15,6 +15,7 @@
 #include "core/instance_folders.h"
 #include "core/preferences.h"
 #include "core/steam_download.h"
+#include "core/uninstall_pick.h"
 
 namespace rwnd::app {
 
@@ -43,6 +44,7 @@ private:
     Json SeasonCall(const std::string& method, const season_game::Target& target, const Json& p,
                     const CancelToken& cancel);
     Json SeasonGamesJson();
+    std::vector<uninstall_pick::Item> UninstallItems(const uninstall_pick::Guard& guard);
     SteamJob GameJob(first_run::Size size);
     void RememberDownload(const fs::path& folder, const std::string& kind, const std::string& text = {},
                           int status = 0);

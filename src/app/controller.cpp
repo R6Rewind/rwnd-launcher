@@ -27,6 +27,7 @@
 #include "core/seasons.h"
 #include "core/process.h"
 #include "core/settings.h"
+#include "core/uninstall_pick.h"
 #include "core/updater.h"
 
 using Microsoft::WRL::ComPtr;
@@ -1429,6 +1430,86 @@ void Controller::Register() {
         PostToUi([this] { Quit(); });
         return nullptr;
     });
+    s.On("uninstall.items", [this](const Json&, const CancelToken&) -> Json {
+        if (mode_ == StartMode::Preview) return {{"items", Json::array()}, {"running", false}};
+        auto items = UninstallItems(uninstall_pick::SystemGuard());
+        Json list = Json::array();
+        std::vector<fs::path> folders;
+        for (auto& item : items) {
+            list.push_back({{"id", item.id},
+                            {"name", item.name},
+                            {"path", Narrow(item.path.wstring())},
+                            {"bytes", item.bytes},
+                            {"blocked", item.blocked.empty() ? Json(nullptr) : Json(item.blocked)}});
+            if (item.id != "launcher") folders.push_back(item.path);
+        }
+        bool running = !Running().empty();
+        try {
+            running = running || uninstall_pick::GameRunsIn(folders);
+        } catch (const Error&) {
+        }
+        return {{"items", list}, {"running", running}};
+    });
+    s.On("uninstall.run", [this](const Json& p, const CancelToken&) -> Json {
+        if (mode_ == StartMode::Preview) Throw(ErrorKind::InvalidOperation, "Not in a preview.");
+        std::set<std::string> picked;
+        if (p.contains("items") && p["items"].is_array())
+            for (auto& id : p["items"])
+                if (id.is_string()) picked.insert(id.get<std::string>());
+        if (picked.empty()) Throw(ErrorKind::Argument, "Pick something to uninstall.");
+        if (SteamDownloadRunning() || task_.exchange(true))
+            Throw(ErrorKind::InvalidOperation, "Wait for the current task to finish.");
+        struct Task {
+            Controller* c;
+            ~Task() { c->task_ = false; }
+        } task{this};
+        auto items = UninstallItems(uninstall_pick::SystemGuard());
+        std::vector<uninstall_pick::Item*> chosen;
+        std::vector<fs::path> folders;
+        for (auto& id : picked) {
+            auto it =
+                std::find_if(items.begin(), items.end(), [&](const uninstall_pick::Item& i) { return i.id == id; });
+            if (it == items.end()) Throw(ErrorKind::InvalidOperation, "The list changed. Open Uninstall again.");
+            if (!it->blocked.empty()) Throw(ErrorKind::InvalidOperation, it->name + ": " + it->blocked);
+            chosen.push_back(&*it);
+            if (it->id != "launcher") folders.push_back(it->path);
+        }
+        if (!Running().empty() || uninstall_pick::GameRunsIn(folders))
+            Throw(ErrorKind::InvalidOperation, "Close the game first.");
+        busy_ = true;
+        struct Idle {
+            Controller* c;
+            ~Idle() { c->busy_ = false; }
+        } idle{this};
+        int64_t freed = 0;
+        bool launcher = false;
+        for (auto* item : chosen) {
+            if (item->id == "launcher") {
+                launcher = true;
+                continue;
+            }
+            freed += first_run::Uninstall(item->plan).bytes;
+            if (item->id == seasons::Current)
+                SavePrefs([](Preferences& prefs) {
+                    prefs.gamePath.clear();
+                    prefs.gameSetupFor.reset();
+                    prefs.downloadStop.reset();
+                });
+            else
+                SavePrefs([id = item->id](Preferences& prefs) {
+                    auto& s = prefs.seasons[id];
+                    s.gamePath.clear();
+                    s.steamDownloadFolder.reset();
+                });
+        }
+        if (launcher && Installation::IsReleaseBuild() && Installation::IsInstalledHere()) {
+            process::Start(Installation::InstalledExe(),
+                           {L"--after", std::to_wstring(GetCurrentProcessId()), L"--uninstall", L"--picked"},
+                           ExeDirectory());
+            PostToUi([this] { Quit(); });
+        }
+        return {{"freed", freed}, {"launcher", launcher}};
+    });
 
     s.On("gameSetup.verify", [this](const Json& p, const CancelToken& cancel) -> Json {
         if (auto target = SeasonTarget(p)) return SeasonCall("gameSetup.verify", *target, p, cancel);
@@ -2237,6 +2318,64 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
     }
 }
 
+std::vector<uninstall_pick::Item> Controller::UninstallItems(const uninstall_pick::Guard& guard) {
+    std::vector<uninstall_pick::Item> items;
+    Preferences prefs = Prefs();
+    for (const auto& known : seasons::KnownSeasons) {
+        const season_game::Target* target = season_game::Find(known.id);
+        if (!target) continue;
+        auto it = prefs.seasons.find(known.id);
+        if (it == prefs.seasons.end()) continue;
+        std::string saved =
+            !it->second.gamePath.empty() ? it->second.gamePath : it->second.steamDownloadFolder.value_or("");
+        if (TrimW(Widen(saved)).empty()) continue;
+        fs::path game;
+        try {
+            game = FullPath(TrimW(Widen(saved)));
+        } catch (const Error&) {
+            continue;
+        }
+        std::vector<fs::path> copies;
+        auto plan = uninstall_pick::SeasonPlan(*target, game, sl_play::InstancesRoot(game.wstring()), copies);
+        if (plan.files.empty() && !DirExists(game)) continue;
+        std::vector<fs::path> folders = {game};
+        folders.insert(folders.end(), copies.begin(), copies.end());
+        items.push_back(uninstall_pick::GameItem(known.id, target->name, game, std::move(plan), folders, guard));
+    }
+    {
+        fs::path game;
+        if (!TrimW(Widen(prefs.gamePath)).empty()) try {
+                game = FullPath(TrimW(Widen(prefs.gamePath)));
+            } catch (const Error&) {
+            }
+        std::vector<fs::path> roots = {Instances(), fs::path(InstanceFolders::DataDirectory()) / L"Instances"};
+#ifdef RWND_RELEASE
+        const bool gameFolder = first_run::FreesGameFolder(true, false);
+#else
+        const bool gameFolder = first_run::FreesGameFolder(false, settings::Env(L"RWND_DEV_DATA_DIR").has_value());
+#endif
+        fs::path content = fs::path(InstanceFolders::StorageDirectory()) / L"Content";
+        auto plan = first_run::UninstallFiles(game, roots, content, gameFolder);
+        if (!plan.files.empty() || (!game.empty() && DirExists(game))) {
+            std::vector<fs::path> folders = first_run::AccountCopies(game, roots);
+            folders.push_back(content);
+            if (!game.empty()) folders.push_back(game);
+            items.push_back(uninstall_pick::GameItem(
+                seasons::Current, "Para Bellum", game.empty() ? fs::path(InstanceFolders::StorageDirectory()) : game,
+                std::move(plan), folders, guard));
+        }
+    }
+    if (Installation::IsReleaseBuild() && Installation::IsInstalledHere()) {
+        uninstall_pick::Item launcher;
+        launcher.id = "launcher";
+        launcher.name = "RWND launcher";
+        launcher.path = ExeDirectory();
+        launcher.bytes = static_cast<int64_t>(FolderBytes(launcher.path));
+        items.push_back(std::move(launcher));
+    }
+    return items;
+}
+
 Json Controller::SeasonGamesJson() {
     Json out = Json::object();
     for (const auto& known : seasons::KnownSeasons) {
@@ -2567,6 +2706,10 @@ void Controller::PreviewNext() {
                                                "s7-blocked",
                                                "s8-motd",
                                                "s9-play-hover",
+                                               "u0-settings-uninstall-row",
+                                               "u1-uninstall-pick",
+                                               "u2-uninstall-confirm",
+                                               "u3-uninstall-refused",
                                                "23z-legal",
                                                "24-cant-reach-rwnd"};
     static const std::string only = [] {

@@ -18,6 +18,7 @@ import {outbreakDialog, type SteamSignIn} from './outbreak';
 import {SIZE_INFO, parseSize, sizeView, type SizeView} from './sizePage';
 import {messagesView, type ChatMessage, type ChatState} from './messages';
 import {confirmDialog} from './dialogs';
+import {uninstallPicker, type UninstallList} from './uninstallPick';
 import {openLegal} from './legal';
 import {
     findRow,
@@ -181,6 +182,7 @@ export interface HomeView extends View {
     previewSize(): SizeView;
     previewServersOpen(): void;
     previewVote(title: string, question: string|null): void;
+    previewUninstall(list: UninstallList, ticked: string[], confirm: boolean): void;
     previewLaunchProgress(title: string, detail: string): void;
     previewMessages(state: ChatState, open: string, history: ChatMessage[], draft?: string): void;
     previewSeason(id: string): void;
@@ -385,8 +387,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                                           typeof detail === 'string' ? h('div.body', detail) : detail, extra ?? null),
                                         action);
     const rule = () => h('div.setting-rule');
-    uninstallRow.append(rule(), setting('Uninstall RWND SL',
-                                        'Removes the launcher. Your game folder and saved logins stay.', uninstall));
+    uninstallRow.append(rule(), setting('Uninstall', 'Pick games or the launcher to remove.', uninstall));
     const settingsPage = h(
         'div.page.scroll.hidden',
         h('div.settings', h('span.eyebrow', tracked('GAME')),
@@ -475,8 +476,20 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const voteDialog = confirmDialog(
         {eyebrow : 'SEASON VOTE', glyph : '\uE73E', title : '', text : '', ok : 'Open vote', cancel : 'Later'});
     const voteAsked = new Set<string>();
+    const picker = uninstallPicker({
+        busy : () => shell.busy,
+        setBusy : v => { shell.busy = v; },
+        toast : text => shell.showToast(text),
+        done : () => {
+            void (async () => {
+                snapshot = await rpc<Snapshot>('session.snapshot');
+                pbBytes = null;
+                await loadSeasons();
+            })();
+        },
+    });
     const el = h('div', {style : {position : 'absolute', inset : '0'}}, ambient.el, h('div.home', left, center, right),
-                 menuCatcher, menu, gearMenu, steamDialog.el, voteDialog.el, uninstallGameDialog.el);
+                 menuCatcher, menu, gearMenu, steamDialog.el, voteDialog.el, uninstallGameDialog.el, picker.el);
 
     const state = (a: Account) => a.inGame ? 'In game' : a.canSignInSilently ? 'Ready' : 'Sign-in needed';
 
@@ -772,7 +785,10 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         show(pbUninstall, ended && pbBytes !== 0 && !snapshot?.needsGameSetup);
         featured.classList.toggle('other-season', !ended);
         featured.classList.toggle('ended-season', ended);
-        media.useSeason(ended ? null : s.id);
+        if (ended)
+            media.useNone();
+        else
+            media.useSeason(s.id);
     }
 
     function renderSeasonPlay(account: Account) {
@@ -1692,7 +1708,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                                      : 'Development build: automatic updates are off.';
         updateButton.disabled = !installed;
         installText.textContent = shell.info.installDirectory;
-        show(uninstallRow, installed);
+        show(uninstallRow, true);
         showOverlayKey();
         startupToggle.checked = false;
         if (installed) rpc<{enabled : boolean}>('startup.get').then(s => { startupToggle.checked = s.enabled; });
@@ -1918,9 +1934,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             updateButton.disabled = false;
         }
     };
-    uninstall.onclick = () => {
-        if (!shell.busy) rpc('uninstall.start');
-    };
+    uninstall.onclick = () => { void picker.open(); };
 
     const hooks = {
         playFromTray : () => {
@@ -2013,6 +2027,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         previewGearMenu() { openGear(); },
         previewServersOpen() { openServers(true); },
         previewVote(title, question) { void voteDialog.ask({title, text : question || 'Pick the next season.'}); },
+        previewUninstall(list, ticked, confirm) {
+            checkNav('settings');
+            showPage(settingsPage);
+            picker.preview(list, ticked, confirm);
+        },
         previewLaunchProgress(title, detail) {
             shell.busy = true;
             launchTitle.textContent = title;

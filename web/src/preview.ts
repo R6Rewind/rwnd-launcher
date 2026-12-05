@@ -558,6 +558,59 @@ async function renderFirstRun(screen: string): Promise<boolean> {
         home.previewMotd(SAMPLE_MOTD);
         return true;
     }
+    case 'u0-settings-uninstall-row': {
+        shell.busy = false;
+        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
+                                    {leaderboard : SAMPLE_LADDER});
+        home.openSettings();
+        await sleep(300);
+        const page = document.querySelector('.page.scroll:not(.hidden)');
+        if (page) page.scrollTop = page.scrollHeight;
+        return true;
+    }
+    case 'u1-uninstall-pick':
+    case 'u2-uninstall-confirm':
+    case 'u3-uninstall-refused': {
+        shell.busy = false;
+        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
+                                    {leaderboard : SAMPLE_LADDER});
+        const GB = 1024 ** 3;
+        const items = [
+            {
+                id : 'shadowlegacy',
+                name : 'Shadow Legacy',
+                path :
+                    screen === 'u2-uninstall-confirm'
+                        ? String
+                              .raw`D:\Games\RWND\Seasons\Y5S3 Shadow Legacy\Downloaded with my Steam account\ShadowLegacy`
+                        : String.raw`D:\Games\RWND\ShadowLegacy`,
+                bytes : 61.4 * GB,
+                blocked : null
+            },
+            {
+                id : 'parabellum',
+                name : 'Para Bellum',
+                path : screen === 'u3-uninstall-refused'
+                           ? String.raw`C:\Program Files (x86)\Steam\steamapps\common\Tom Clancy's Rainbow Six Siege`
+                           : String.raw`E:\ParaBellum`,
+                bytes : 48.2 * GB,
+                blocked : screen === 'u3-uninstall-refused' ? "Steam's own copy. Remove it in Steam." : null
+            },
+            {
+                id : 'launcher',
+                name : 'RWND launcher',
+                path : String.raw`C:\Program Files\RWND`,
+                bytes : 0.21 * GB,
+                blocked : null
+            }
+        ];
+        home.previewUninstall({items, running : screen === 'u3-uninstall-refused'},
+                              screen === 'u1-uninstall-pick'      ? [ 'shadowlegacy', 'parabellum' ]
+                              : screen === 'u2-uninstall-confirm' ? [ 'shadowlegacy', 'parabellum', 'launcher' ]
+                                                                  : [],
+                              screen === 'u2-uninstall-confirm');
+        return true;
+    }
     case '28-servers-launch-progress':
         (await homeWith(READY_SAMPLE, 'medium', null, null, servers('na')))
             .previewLaunchProgress('Verifying files', 'Checking verified RWND components');

@@ -35,7 +35,9 @@ export class MediaBackdrop {
         if (this.radius) this.el.style.borderRadius = this.radius + 'px';
         this.playlist = [...mediaUrls ];
         this.index = this.playlist.length ? Math.floor(Math.random() * this.playlist.length) : 0;
-        this.video.addEventListener('playing', () => this.fade(1, 700));
+        this.video.addEventListener('playing', () => {
+            if (this.playlist.length) this.fade(1, 700);
+        });
         this.video.addEventListener('ended', () => this.seam());
         this.video.addEventListener('error', () => {
             if (!this.playlist.length) return;
@@ -58,19 +60,25 @@ export class MediaBackdrop {
 
     useSeason(id: string|null) {
         const clip = id ? seasonUrls.get(id.toLowerCase()) : undefined;
-        const next = clip ? [ clip ] : [...mediaUrls ];
+        this.usePlaylist(clip ? [ clip ] : [...mediaUrls ]);
+    }
+    useNone() { this.usePlaylist([]); }
+    private usePlaylist(next: string[]) {
         if (next.join('\n') === this.playlist.join('\n')) return;
         this.playlist = next;
         this.index = this.playlist.length ? Math.floor(Math.random() * this.playlist.length) : 0;
         this.fade(0, 200);
         window.clearTimeout(this.switching);
         this.switching = window.setTimeout(() => {
-            if (this.playlist.length)
+            if (this.playlist.length) {
                 this.play();
-            else {
-                this.video.pause();
-                this.video.removeAttribute('src');
+                return;
             }
+            this.fading?.cancel();
+            this.video.style.opacity = '0';
+            this.video.pause();
+            this.video.removeAttribute('src');
+            this.video.load();
         }, 200);
     }
     pause() {
