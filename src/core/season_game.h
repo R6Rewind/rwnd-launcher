@@ -49,6 +49,7 @@ inline constexpr uint64_t TextureMinSize = 1u << 20;
 bool TextureLooksEmpty(const fs::path& file);
 struct TextureCheck {
     int checked = 0, known = 0, removed = 0, failed = 0;
+    int extra = 0, extraRemoved = 0;
     bool baseEmpty = false;
     first_run::Size onDisk = first_run::Size::Full;
     std::string Line() const;

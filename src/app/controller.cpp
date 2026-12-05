@@ -20,6 +20,7 @@
 #include "core/overlay_key.h"
 #include "core/patch_files.h"
 #include "core/retention.h"
+#include "core/runtime_check.h"
 #include "core/save_recovery.h"
 #include "core/season_game.h"
 #include "core/season_names.h"
@@ -839,6 +840,11 @@ void Controller::Register() {
     });
     s.On("shell.openDateTime", [](const Json&, const CancelToken&) -> Json {
         process::Open(DateTimeSettings);
+        return nullptr;
+    });
+    s.On("shell.openRuntime", [](const Json& p, const CancelToken&) -> Json {
+        if (auto runtime = runtime_check::Parse(Str(p, "runtime").value_or("")))
+            process::Open(runtime_check::Page(*runtime));
         return nullptr;
     });
     s.On("shell.openNotice", [](const Json&, const CancelToken&) -> Json {
@@ -2090,7 +2096,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
                               [manager, id](const CancelToken& c) { return manager->Session(id, c).token; });
         game_dlls::RemoveDownloads(InstanceFolders::DataDirectory());
         std::shared_lock playing(retention::PlayLock());
-        step("Checking textures", "The first check can take a minute.");
+        step("Checking textures", "The first check can take a few minutes.");
         const season_game::TextureCheck textures =
             season_game::CheckTextures(target, source, instances.parent_path() / L"texture-check.json", cancel);
         if (textures.baseEmpty) Throw(ErrorKind::InvalidOperation, play_content::RepairMessage);
@@ -2129,6 +2135,12 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             Throw(ErrorKind::InvalidOperation, app_control::Message(state));
         };
         refuseIfBlocked("before-start");
+        if (auto runtime = runtime_check::Missing(root)) {
+            play_content::ContentLog missing;
+            missing.Line(std::string("launch=blocked runtime before-start ") + runtime_check::Name(*runtime));
+            missing.Write(root);
+            Throw(ErrorKind::InvalidOperation, runtime_check::Message(*runtime));
+        }
         if (auto key = Prefs().overlayKey) {
             try {
                 overlay_key::Apply(root, *key);
@@ -2187,6 +2199,16 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
                 log_vault::Seal(root, "anticheat-missing", e.code);
                 Throw(ErrorKind::InvalidOperation,
                       "RWND protection is missing or damaged. Restart RWND and press Play again.");
+            }
+            if (e.code == runtime_check::DllNotFound) {
+                auto runtime = runtime_check::Missing(root);
+                play_content::ContentLog missing;
+                missing.Line(std::string("launch=blocked runtime exit ") +
+                             (runtime ? runtime_check::Name(*runtime) : "other"));
+                missing.Write(root);
+                LaunchFailed(id, profile.displayName, root, e.code, false);
+                Throw(ErrorKind::InvalidOperation,
+                      runtime ? runtime_check::Message(*runtime) : runtime_check::OtherMessage);
             }
             if (crash_reports::UnexpectedExit(e.code, FileExists(root / log_vault::DumpName)))
                 QueueGameCrash(id, profile.displayName, root, e.code);

@@ -248,6 +248,7 @@ std::optional<Stamp> StampOf(const fs::path& file) {
 std::string StampText(const Stamp& s) {
     return std::to_string(s.size) + ":" + std::to_string(s.written);
 }
+const std::string HashedPrefix = "sha:";
 }
 
 bool TextureLooksEmpty(const fs::path& file) {
@@ -279,7 +280,8 @@ bool TextureLooksEmpty(const fs::path& file) {
 std::string TextureCheck::Line() const {
     return "textures checked=" + std::to_string(checked) + " known=" + std::to_string(known) +
            " removed=" + std::to_string(removed) + " failed=" + std::to_string(failed) +
-           " base=" + (baseEmpty ? "empty" : "ok") + " disk=" + first_run::SizeName(onDisk);
+           " base=" + (baseEmpty ? "empty" : "ok") + " disk=" + first_run::SizeName(onDisk) +
+           (extra > 0 ? " extra=" + std::to_string(extra) + " extra-removed=" + std::to_string(extraRemoved) : "");
 }
 
 first_run::Size Smaller(first_run::Size a, first_run::Size b) {
@@ -322,9 +324,10 @@ TextureCheck CheckTextures(const Target& target, const fs::path& root, const fs:
         auto stamp = StampOf(file);
         if (!stamp || stamp->size < TextureMinSize) continue;
         const std::string name = Narrow(lower), text = StampText(*stamp);
-        if (auto it = known.find(name); it != known.end() && it->second == text) {
+        if (auto it = known.find(name);
+            it != known.end() && (it->second == text || it->second == HashedPrefix + text)) {
             result.known++;
-            good[name] = text;
+            good[name] = it->second;
             continue;
         }
         result.checked++;
@@ -346,7 +349,51 @@ TextureCheck CheckTextures(const Target& target, const fs::path& root, const fs:
             cap = cap ? Smaller(*cap, below) : below;
         }
     }
-    if (result.checked > 0 || good.size() != known.size()) {
+    result.onDisk = SizeOnDisk(target, root);
+    if (cap) result.onDisk = Smaller(result.onDisk, *cap);
+    if (result.onDisk != first_run::Size::Full) {
+        std::map<std::wstring, const game_files::Entry*> listed;
+        for (auto& e : target.files) {
+            std::wstring path = ToLowerW(e.path);
+            if (path.find_first_of(L"\\/") == std::wstring::npos) listed[path] = &e;
+        }
+        for (auto& file : ListFiles(root, L"*_textures*.forge")) {
+            cancel.ThrowIfCanceled();
+            const std::wstring lower = ToLowerW(file.filename().wstring());
+            if (Tier(lower) < 0 || !season_game::LeftOut(lower, result.onDisk)) continue;
+            auto entry = listed.find(lower);
+            auto stamp = StampOf(file);
+            if (entry == listed.end() || !stamp) continue;
+            const std::string name = Narrow(lower), text = StampText(*stamp);
+            result.extra++;
+            if (auto it = known.find(name); it != known.end() && it->second == HashedPrefix + text) {
+                good[name] = it->second;
+                continue;
+            }
+            bool same = false;
+            if (stamp->size == entry->second->size) {
+                try {
+                    same = Sha256File(file, &cancel) == entry->second->sha256;
+                } catch (const Error& e) {
+                    if (e.kind == ErrorKind::Canceled) throw;
+                    continue;
+                }
+            }
+            if (same) {
+                good[name] = HashedPrefix + text;
+                continue;
+            }
+            good.erase(name);
+            try {
+                DeleteFileIfExists(file);
+                result.extraRemoved++;
+            } catch (const Error& e) {
+                if (e.kind == ErrorKind::Canceled) throw;
+                result.failed++;
+            }
+        }
+    }
+    if (result.checked > 0 || good != known) {
         try {
             Json files = Json::object();
             for (auto& [name, stamp] : good) files[name] = stamp;
@@ -356,8 +403,6 @@ TextureCheck CheckTextures(const Target& target, const fs::path& root, const fs:
             if (e.kind == ErrorKind::Canceled) throw;
         }
     }
-    result.onDisk = SizeOnDisk(target, root);
-    if (cap) result.onDisk = Smaller(result.onDisk, *cap);
     return result;
 }
 

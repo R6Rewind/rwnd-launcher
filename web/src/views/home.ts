@@ -35,6 +35,21 @@ const REPAIR_MESSAGE = 'Game files need a repair.';
 const SMART_APP_CONTROL_MESSAGE = 'Windows Smart App Control is blocking RWND. Turn it off to play.';
 const CLOCK_MESSAGE = 'Your PC clock is off. Open Date & time and press Sync now, then play again.';
 const SETTINGS_BLOCKED_MESSAGE = 'Windows blocked RWND from changing your game settings.';
+const RUNTIME_MESSAGES = new Map < string, {
+    runtime: string;
+    label: string
+}
+> ([
+    [
+        'Windows is missing DirectX files the game needs. Install them, then press Play.',
+        {runtime : 'directx', label : 'Get DirectX'}
+    ],
+    [
+        'Windows is missing Visual C++ files the game needs. Install them, then press Play.',
+        {runtime : 'vcredist', label : 'Get Visual C++'}
+    ],
+]);
+const RUNTIME_OTHER_MESSAGE = 'Windows is missing a file the game needs.';
 
 export interface Profile {
     id: string;
@@ -1513,6 +1528,15 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             else if (messageOf(e) === CLOCK_MESSAGE)
                 shell.showToast(CLOCK_MESSAGE,
                                 {label : 'Open Date & time', run : () => { void rpc('shell.openDateTime'); }});
+            else if (RUNTIME_MESSAGES.has(messageOf(e))) {
+                const need = RUNTIME_MESSAGES.get(messageOf(e))!;
+                shell.showToast(
+                    messageOf(e),
+                    {label : need.label, run : () => { void rpc('shell.openRuntime', {runtime : need.runtime}); }});
+            } else if (messageOf(e) === RUNTIME_OTHER_MESSAGE)
+                shell.showToast(
+                    RUNTIME_OTHER_MESSAGE,
+                    {label : 'Help', run : () => { void rpc('shell.openWebsite', {path : '/help#runtime'}); }});
             else if (messageOf(e) === SMART_APP_CONTROL_MESSAGE)
                 shell.showToast(SMART_APP_CONTROL_MESSAGE,
                                 {label : 'Open settings', run : () => { void rpc('shell.openAppControl'); }});
