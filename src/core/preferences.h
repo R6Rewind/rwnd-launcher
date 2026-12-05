@@ -17,6 +17,8 @@ struct SeasonPrefs {
     std::optional<std::string> steamDownloadFolder;
     std::optional<double> mouseMultiplier;
     std::optional<int> fpsLimit;
+    std::optional<int> windowMode;
+    std::optional<std::string> resolution;
     Json ToJson() const;
     static SeasonPrefs FromJson(const Json& json);
 };
@@ -32,6 +34,8 @@ struct Preferences {
     bool updateNotifications = true;
     std::optional<int> fpsLimit;
     std::optional<double> mouseMultiplier;
+    std::optional<int> windowMode;
+    std::optional<std::string> resolution;
     std::string legalAccepted;
     std::string downloadSize = "full";
     std::optional<DownloadStop> downloadStop;

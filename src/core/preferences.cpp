@@ -23,6 +23,9 @@ SeasonPrefs SeasonPrefs::FromJson(const Json& json) {
     p.steamDownloadFolder = GetString(json, "SteamDownloadFolder");
     p.mouseMultiplier = GetDouble(json, "MouseSensitivityMultiplier");
     if (auto fps = GetInt(json, "FpsLimit")) p.fpsLimit = static_cast<int>(*fps);
+    if (auto mode = GetInt(json, "WindowMode"); mode && *mode >= 0 && *mode <= 2)
+        p.windowMode = static_cast<int>(*mode);
+    p.resolution = GetString(json, "Resolution");
     return p;
 }
 
@@ -33,6 +36,8 @@ Json SeasonPrefs::ToJson() const {
     j["SteamDownloadFolder"] = steamDownloadFolder ? Json(*steamDownloadFolder) : Json(nullptr);
     j["MouseSensitivityMultiplier"] = mouseMultiplier ? Json(*mouseMultiplier) : Json(nullptr);
     j["FpsLimit"] = fpsLimit ? Json(*fpsLimit) : Json(nullptr);
+    if (windowMode) j["WindowMode"] = *windowMode;
+    if (resolution) j["Resolution"] = *resolution;
     return j;
 }
 
@@ -49,6 +54,9 @@ Preferences Preferences::FromJson(const Json& json) {
     std::string size = GetString(json, "DownloadSize").value_or("full");
     p.mouseMultiplier = GetDouble(json, "MouseSensitivityMultiplier");
     if (auto fps = GetInt(json, "FpsLimit")) p.fpsLimit = static_cast<int>(*fps);
+    if (auto mode = GetInt(json, "WindowMode"); mode && *mode >= 0 && *mode <= 2)
+        p.windowMode = static_cast<int>(*mode);
+    p.resolution = GetString(json, "Resolution");
     p.downloadSize = size == "medium" || size == "small" ? size : "full";
     p.messageNotifications = GetBool(json, "MessageNotifications").value_or(true);
     p.legalAccepted = GetString(json, "LegalAccepted").value_or("");
@@ -77,6 +85,8 @@ Json Preferences::ToJson() const {
     j["DownloadSize"] = downloadSize;
     j["MouseSensitivityMultiplier"] = mouseMultiplier ? Json(*mouseMultiplier) : Json(nullptr);
     j["FpsLimit"] = fpsLimit ? Json(*fpsLimit) : Json(nullptr);
+    if (windowMode) j["WindowMode"] = *windowMode;
+    if (resolution) j["Resolution"] = *resolution;
     j["MessageNotifications"] = messageNotifications;
     if (!legalAccepted.empty()) j["LegalAccepted"] = legalAccepted;
     if (overlayKey) j["OverlayKey"] = *overlayKey;

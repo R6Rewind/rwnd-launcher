@@ -487,6 +487,9 @@ input { font: inherit; outline: none; }
 .size-dialog .size-main { width: auto; margin: 0; align-self: stretch; }
 .fps-box { width: 76px; height: 36px; flex: none; margin-right: 12px; }
 .fps-box.invalid { border-color: var(--bad); }
+.select-box { width: 150px; height: 36px; flex: none; padding: 0 6px; }
+.select-box select { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; color: var(--text); font: inherit; font-weight: 500; font-size: 14px; cursor: pointer; }
+.select-box option { background: #12151a; color: var(--text); }
 .nav-badge { margin-left: auto; min-width: 20px; height: 20px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 13px;
              line-height: 20px; text-align: center; padding: 0 6px; }
 .chat-page { display: grid; grid-template-columns: 250px 1fr; gap: 14px; padding-bottom: 20px; min-height: 0; }

@@ -70,8 +70,15 @@ std::optional<double> ParseMouseMultiplier(const std::string& text);
 std::string FormatMouseMultiplier(double value);
 inline constexpr int DefaultFpsLimit = 144;
 std::optional<int> ParseFpsLimit(const std::string& text);
+std::optional<std::pair<int, int>> ParseResolution(const std::string& text);
+std::optional<int> ParseWindowMode(const std::string& text);
+std::string ApplyDisplay(const std::string& ini, std::optional<int> windowMode,
+                         const std::optional<std::string>& resolution);
 
 std::string SetIniValue(const std::string& ini, const std::string& section, const std::string& key,
                         const std::string& value);
+
+inline constexpr const char* SettingsBlockedMessage = "Windows blocked RWND from changing your game settings.";
+bool WriteGameSettings(const fs::path& ini, const std::string& text);
 
 }

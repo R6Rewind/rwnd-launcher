@@ -55,7 +55,9 @@ export interface Snapshot {
         downloadSize?: 'full' | 'medium' | 'small';
         overlayKey?: string;
         mouseMultiplier?: number | null;
-        fpsLimit?: number | null
+        fpsLimit?: number | null;
+        windowMode?: number | null;
+        resolution?: string | null
     };
     outbreak
         ?: {live: boolean; ready : boolean; update : boolean; steam : boolean; installing : boolean; version?: string};
@@ -67,6 +69,8 @@ export interface SeasonGame {
     steamDownloadFolder: string|null;
     mouseMultiplier: number|null;
     fpsLimit: number|null;
+    windowMode: number|null;
+    resolution: string|null;
     defaultFolder: string;
 }
 export interface GameTarget {
@@ -86,6 +90,8 @@ export function gameOf(s: Snapshot, t: GameTarget): SeasonGame {
             steamDownloadFolder : null,
             mouseMultiplier : null,
             fpsLimit : null,
+            windowMode : null,
+            resolution : null,
             defaultFolder : ''
         };
     return {
@@ -94,6 +100,8 @@ export function gameOf(s: Snapshot, t: GameTarget): SeasonGame {
         steamDownloadFolder : s.prefs.steamDownloadFolder,
         mouseMultiplier : s.prefs.mouseMultiplier ?? null,
         fpsLimit : s.prefs.fpsLimit ?? null,
+        windowMode : s.prefs.windowMode ?? null,
+        resolution : s.prefs.resolution ?? null,
         defaultFolder : shell.info.defaultDownloadFolder
     };
 }

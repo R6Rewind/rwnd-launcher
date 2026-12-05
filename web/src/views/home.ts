@@ -34,6 +34,7 @@ import {
 const REPAIR_MESSAGE = 'Game files need a repair.';
 const SMART_APP_CONTROL_MESSAGE = 'Windows Smart App Control is blocking RWND. Turn it off to play.';
 const CLOCK_MESSAGE = 'Your PC clock is off. Open Date & time and press Sync now, then play again.';
+const SETTINGS_BLOCKED_MESSAGE = 'Windows blocked RWND from changing your game settings.';
 
 export interface Profile {
     id: string;
@@ -336,6 +337,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const fps = textBox('144', {maxLength : 4});
     fps.box.classList.add('fps-box');
     const fpsHint = h('div.body', 'Off');
+    const selectBox = () => {
+        const select = h('select') as HTMLSelectElement;
+        return {box : h('div.textbox.select-box', select), select};
+    };
+    const windowModeBox = selectBox(), resolutionBox = selectBox();
     const overlayKeyButton = h('button.btn.glass.key-capture', {type : 'button'}, 'Shift+F2') as HTMLButtonElement;
     const overlayKeyReset =
         h('button.btn.glass', {type : 'button', style : {marginLeft : '8px'}}, icon('')) as HTMLButtonElement;
@@ -444,6 +450,10 @@ export function homeView(openSettingsFirst: boolean): HomeView {
               h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Sensitivity multiplier'), mouseHint),
               mouse.box, mouseReset),
             h('div.sep'), h('span.eyebrow', tracked('DISPLAY')),
+            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Window mode')),
+              windowModeBox.box),
+            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Resolution')),
+              resolutionBox.box),
             h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'FPS limit'), fpsHint),
               fps.box, fpsToggle.el)));
     const steamDialog = outbreakDialog(choice => updateOutbreak(choice), () => outbreakCall?.cancel());
@@ -1073,8 +1083,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     function renderServers() {
         const regions = serverChoice.regions ?? [];
         const allowed = serverChoice.allowed ?? [];
-        const serversShown = serverChoice.available && regions.length > 1 && serversFor === selected() &&
-                             pickedSeason().current && !pickedSeason().ended;
+        const serversShown =
+            serverChoice.available && regions.length > 1 && serversFor === selected() && !pickedSeason().ended;
         show(servers, serversShown);
         featured.classList.toggle('with-servers', serversShown);
         const on = regions.filter(r => allowed.includes(r.id));
@@ -1495,6 +1505,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                     label : 'Repair',
                     run : () => shell.showGameSetup(true, true, {season : season.id, name : season.name})
                 });
+            else if (messageOf(e) === SETTINGS_BLOCKED_MESSAGE)
+                shell.showToast(SETTINGS_BLOCKED_MESSAGE, {
+                    label : 'Help',
+                    run : () => { void rpc('shell.openWebsite', {path : '/help#settings-blocked'}); }
+                });
             else if (messageOf(e) === CLOCK_MESSAGE)
                 shell.showToast(CLOCK_MESSAGE,
                                 {label : 'Open Date & time', run : () => { void rpc('shell.openDateTime'); }});
@@ -1564,6 +1579,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         sizeValue.textContent = SIZE_INFO[parseSize(game?.downloadSize)].name;
         showMouse(game?.mouseMultiplier ?? null);
         showFps(game?.fpsLimit ?? null);
+        showDisplay(game?.windowMode ?? null, game?.resolution ?? null);
         show(gearMenu, true);
         gearMenu.animate([ {opacity : 0}, {opacity : 1} ], {duration : 150});
         (sizeItem as HTMLElement).focus();
@@ -1735,6 +1751,48 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     fps.input.addEventListener('keydown', e => {
         if (e.key === 'Enter') fps.input.blur();
     });
+
+    const WINDOW_MODES: [ string, string ][] =
+        [ [ '', 'Game setting' ], [ '0', 'Fullscreen' ], [ '2', 'Borderless' ], [ '1', 'Windowed' ] ];
+    const RESOLUTIONS =
+        [ '1280x720', '1366x768', '1600x900', '1920x1080', '2560x1080', '2560x1440', '3440x1440', '3840x2160' ];
+    const options = (select: HTMLSelectElement, list: [ string, string ][], value: string) => {
+        select.replaceChildren(...list.map(([ v, label ]) => h('option', {value : v}, label)));
+        select.value = value;
+    };
+    function showDisplay(mode: number|null, resolution: string|null) {
+        options(windowModeBox.select, WINDOW_MODES, mode === null ? '' : String(mode));
+        const desktop =
+            `${Math.round(screen.width * devicePixelRatio)}x${Math.round(screen.height * devicePixelRatio)}`;
+        const sizes =
+            [
+                ...new Set([...RESOLUTIONS, desktop, ...(resolution && resolution !== '0x0' ? [ resolution ] : []) ])
+            ].sort((a, b) => Number(a.split('x')[0]) - Number(b.split('x')[0]) ||
+                             Number(a.split('x')[1]) - Number(b.split('x')[1]));
+        options(resolutionBox.select,
+                [
+                    [ '', 'Game setting' ], [ '0x0', 'Desktop' ],
+                    ...sizes.map(s => [s, s.replace('x', ' x ')] as [string, string])
+                ],
+                resolution ?? '');
+    }
+    async function saveDisplay(change: {windowMode?: string|null; resolution?: string | null}) {
+        const which = pickedTarget();
+        try {
+            snapshot = await rpc<Snapshot>(which.season ? 'seasons.settings.update' : 'prefs.update',
+                                           {...change, ...seasonParam(which)});
+        } catch (e) {
+            shell.showToast(messageOf(e));
+        }
+        if (snapshot) {
+            const game = gameOf(snapshot, which);
+            showDisplay(game.windowMode, game.resolution);
+        }
+    }
+    windowModeBox.select.addEventListener(
+        'change', () => { void saveDisplay({windowMode : windowModeBox.select.value || null}); });
+    resolutionBox.select.addEventListener(
+        'change', () => { void saveDisplay({resolution : resolutionBox.select.value || null}); });
 
     const KEY_NAMES: Record<string, string> = {
         Insert : 'Insert',

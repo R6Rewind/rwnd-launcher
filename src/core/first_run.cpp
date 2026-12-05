@@ -575,6 +575,20 @@ std::string SetIniValue(const std::string& ini, const std::string& section, cons
     return text.substr(0, start) + key + "=" + value + newline + text.substr(start);
 }
 
+bool WriteGameSettings(const fs::path& ini, const std::string& text) {
+    try {
+        CreateDirectories(ini.parent_path());
+        const DWORD attributes = GetFileAttributesW(LongPath(ini).c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY))
+            SetFileAttributesW(LongPath(ini).c_str(), attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY));
+        WriteAllText(ini, text);
+        return true;
+    } catch (const Error& e) {
+        if (e.kind == ErrorKind::Canceled) throw;
+        return false;
+    }
+}
+
 }
 
 namespace rwnd::first_run {
@@ -587,6 +601,38 @@ std::optional<int> ParseFpsLimit(const std::string& text) {
     int value = std::atoi(t.c_str());
     if (value < 30 || value > 1000) return std::nullopt;
     return value;
+}
+
+std::optional<std::pair<int, int>> ParseResolution(const std::string& text) {
+    std::string t = Trim(text);
+    const size_t x = t.find('x');
+    if (x == std::string::npos || x == 0 || x > 4 || t.size() - x - 1 == 0 || t.size() - x - 1 > 4) return std::nullopt;
+    for (size_t i = 0; i < t.size(); i++)
+        if (i != x && (t[i] < '0' || t[i] > '9')) return std::nullopt;
+    const int width = std::atoi(t.substr(0, x).c_str()), height = std::atoi(t.substr(x + 1).c_str());
+    if (width == 0 && height == 0) return std::pair{0, 0};
+    if (width < 640 || width > 7680 || height < 480 || height > 4320) return std::nullopt;
+    return std::pair{width, height};
+}
+
+std::optional<int> ParseWindowMode(const std::string& text) {
+    std::string t = Trim(text);
+    if (t == "0" || t == "1" || t == "2") return t[0] - '0';
+    return std::nullopt;
+}
+
+std::string ApplyDisplay(const std::string& ini, std::optional<int> windowMode,
+                         const std::optional<std::string>& resolution) {
+    std::string out = ini;
+    if (windowMode && *windowMode >= 0 && *windowMode <= 2)
+        out = SetIniValue(out, "DISPLAY_SETTINGS", "WindowMode", std::to_string(*windowMode));
+    if (resolution) {
+        if (auto size = ParseResolution(*resolution)) {
+            out = SetIniValue(out, "DISPLAY_SETTINGS", "ResolutionWidth", std::to_string(size->first));
+            out = SetIniValue(out, "DISPLAY_SETTINGS", "ResolutionHeight", std::to_string(size->second));
+        }
+    }
+    return out;
 }
 
 }

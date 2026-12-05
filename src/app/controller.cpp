@@ -46,6 +46,36 @@ fs::path CrashQueueDirectory() {
     return crash_reports::QueueDirectory();
 }
 
+struct DisplayChange {
+    std::optional<std::optional<int>> windowMode;
+    std::optional<std::optional<std::string>> resolution;
+};
+DisplayChange ParseDisplayChange(const Json& p) {
+    DisplayChange out;
+    auto text = [](const Json& v) {
+        return v.is_number_integer() ? std::to_string(v.get<int64_t>())
+               : v.is_string()       ? v.get<std::string>()
+                                     : std::string("x");
+    };
+    if (const Json* m = Field(p, "windowMode")) {
+        if (m->is_null())
+            out.windowMode = std::optional<int>();
+        else if (auto mode = first_run::ParseWindowMode(text(*m)))
+            out.windowMode = mode;
+        else
+            Throw(ErrorKind::Argument, "Unknown window mode.");
+    }
+    if (const Json* r = Field(p, "resolution")) {
+        if (r->is_null())
+            out.resolution = std::optional<std::string>();
+        else if (auto size = first_run::ParseResolution(text(*r)))
+            out.resolution = std::to_string(size->first) + "x" + std::to_string(size->second);
+        else
+            Throw(ErrorKind::Argument, "Unknown resolution.");
+    }
+    return out;
+}
+
 Json Release(const ReleaseInfo& r) {
     return {
         {"version", r.version}, {"url", r.url}, {"size", r.size}, {"notes", r.notes ? Json(*r.notes) : Json(nullptr)}};
@@ -551,6 +581,8 @@ Json Controller::Snapshot() {
               {"downloadSize", prefs_.downloadSize},
               {"mouseMultiplier", prefs_.mouseMultiplier ? Json(*prefs_.mouseMultiplier) : Json(nullptr)},
               {"fpsLimit", prefs_.fpsLimit ? Json(*prefs_.fpsLimit) : Json(nullptr)},
+              {"windowMode", prefs_.windowMode ? Json(*prefs_.windowMode) : Json(nullptr)},
+              {"resolution", prefs_.resolution ? Json(*prefs_.resolution) : Json(nullptr)},
               {"overlayKey", prefs_.overlayKey.value_or(overlay_key::Default)}}},
             {"instances", Narrow(Instances().wstring())},
             {"outbreak", OutbreakJson()},
@@ -1042,10 +1074,13 @@ void Controller::Register() {
             else
                 Throw(ErrorKind::Argument, "Enter a whole number from 30 to 1000.");
         }
+        const DisplayChange display = ParseDisplayChange(p);
         SavePrefs([&](Preferences& prefs) {
             auto& season = prefs.seasons[target->id];
             if (mouse) season.mouseMultiplier = *mouse;
             if (fps) season.fpsLimit = *fps;
+            if (display.windowMode) season.windowMode = *display.windowMode;
+            if (display.resolution) season.resolution = *display.resolution;
         });
         return Snapshot();
     });
@@ -1228,26 +1263,29 @@ void Controller::Register() {
             {
                 Preferences prefs = Prefs();
                 first_run::Size size = first_run::ParseSize(prefs.downloadSize);
-                if (size != first_run::Size::Full || prefs.mouseMultiplier || prefs.fpsLimit) {
+                bool settingsBlocked = false;
+                if (size != first_run::Size::Full || prefs.mouseMultiplier || prefs.fpsLimit || prefs.windowMode ||
+                    prefs.resolution) {
                     try {
                         fs::path settingsIni = KnownFolder(&FOLDERID_Documents) / L"My Games" / L"Rainbow Six - Siege" /
                                                Widen(id.D()) / L"GameSettings.ini";
                         std::string before = FileExists(settingsIni) ? ReadAllText(settingsIni) : std::string();
-                        std::string after = first_run::CapTexturePreset(before, size);
+                        const std::string capped = first_run::CapTexturePreset(before, size);
+                        std::string after = capped;
                         if (prefs.mouseMultiplier)
                             after = first_run::SetIniValue(after, "INPUT", "MouseSensitivityMultiplierUnit",
                                                            first_run::FormatMouseMultiplier(*prefs.mouseMultiplier));
                         if (prefs.fpsLimit)
                             after =
                                 first_run::SetIniValue(after, "DISPLAY", "FPSLimit", std::to_string(*prefs.fpsLimit));
-                        if (after != before) {
-                            CreateDirectories(settingsIni.parent_path());
-                            WriteAllText(settingsIni, after);
-                        }
+                        after = first_run::ApplyDisplay(after, prefs.windowMode, prefs.resolution);
+                        if (after != before && !first_run::WriteGameSettings(settingsIni, after))
+                            settingsBlocked = capped != before;
                     } catch (const Error& e) {
                         if (e.kind == ErrorKind::Canceled) throw;
                     }
                 }
+                if (settingsBlocked) Throw(ErrorKind::InvalidOperation, first_run::SettingsBlockedMessage);
             }
             if (auto key = Prefs().overlayKey) {
                 try {
@@ -1345,6 +1383,7 @@ void Controller::Register() {
             else
                 Throw(ErrorKind::Argument, "Enter a whole number from 30 to 1000.");
         }
+        const DisplayChange display = ParseDisplayChange(p);
         std::optional<std::string> overlayKey;
         if (const Json* k = Field(p, "overlayKey"); k && !k->is_null()) {
             std::string text = k->is_string() ? k->get<std::string>() : std::string();
@@ -1355,6 +1394,8 @@ void Controller::Register() {
             if (overlayKey) prefs.overlayKey = *overlayKey;
             if (mouse) prefs.mouseMultiplier = *mouse;
             if (fps) prefs.fpsLimit = *fps;
+            if (display.windowMode) prefs.windowMode = *display.windowMode;
+            if (display.resolution) prefs.resolution = *display.resolution;
             if (auto v = GetBool(p, "friendNotifications")) prefs.friendNotifications = *v;
             if (auto v = GetBool(p, "messageNotifications")) prefs.messageNotifications = *v;
             if (auto v = GetBool(p, "keepInTray")) prefs.keepInTray = *v;
@@ -1823,6 +1864,14 @@ void Controller::Register() {
             std::lock_guard lock(sessionMutex_);
             prefs_.fpsLimit = static_cast<int>(*fps);
         }
+        if (auto mode = GetInt(p, "windowMode")) {
+            std::lock_guard lock(sessionMutex_);
+            prefs_.windowMode = static_cast<int>(*mode);
+        }
+        if (auto res = Str(p, "resolution")) {
+            std::lock_guard lock(sessionMutex_);
+            prefs_.resolution = *res;
+        }
         if (auto key = Str(p, "overlayKey")) {
             std::lock_guard lock(sessionMutex_);
             prefs_.overlayKey = overlay_key::Normalize(*key);
@@ -2092,24 +2141,37 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             SeasonPrefs season;
             if (auto it = prefs.seasons.find(target.id); it != prefs.seasons.end()) season = it->second;
             first_run::Size size = season_game::Smaller(first_run::ParseSize(season.downloadSize), textures.onDisk);
-            if (size != first_run::Size::Full || season.mouseMultiplier || season.fpsLimit) {
+            std::string settingsLine;
+            if (size != first_run::Size::Full || season.mouseMultiplier || season.fpsLimit || season.windowMode ||
+                season.resolution) {
                 try {
                     fs::path settingsIni = KnownFolder(&FOLDERID_Documents) / L"My Games" / L"Rainbow Six - Siege" /
                                            Widen(id.D()) / L"GameSettings.ini";
                     std::string before = FileExists(settingsIni) ? ReadAllText(settingsIni) : std::string();
-                    std::string after = first_run::CapTexturePreset(before, size);
+                    const std::string capped = first_run::CapTexturePreset(before, size);
+                    std::string after = capped;
                     if (season.mouseMultiplier)
                         after = first_run::SetIniValue(after, "INPUT", "MouseSensitivityMultiplierUnit",
                                                        first_run::FormatMouseMultiplier(*season.mouseMultiplier));
                     if (season.fpsLimit)
                         after = first_run::SetIniValue(after, "DISPLAY", "FPSLimit", std::to_string(*season.fpsLimit));
+                    after = first_run::ApplyDisplay(after, season.windowMode, season.resolution);
                     if (after != before) {
-                        CreateDirectories(settingsIni.parent_path());
-                        WriteAllText(settingsIni, after);
+                        const bool written = first_run::WriteGameSettings(settingsIni, after);
+                        if (capped != before)
+                            settingsLine =
+                                written ? "settings texture-cap written" : "launch=blocked settings texture-cap";
                     }
                 } catch (const Error& e) {
                     if (e.kind == ErrorKind::Canceled) throw;
                 }
+            }
+            if (!settingsLine.empty()) {
+                play_content::ContentLog settingsLog;
+                settingsLog.Line(settingsLine);
+                settingsLog.Write(root);
+                if (settingsLine.starts_with("launch=blocked"))
+                    Throw(ErrorKind::InvalidOperation, first_run::SettingsBlockedMessage);
             }
         }
         step("Starting Shadow Legacy", "Waiting for the game to connect to RWND...");
@@ -2164,6 +2226,8 @@ Json Controller::SeasonGamesJson() {
             {"steamDownloadFolder", season.steamDownloadFolder ? Json(*season.steamDownloadFolder) : Json(nullptr)},
             {"mouseMultiplier", season.mouseMultiplier ? Json(*season.mouseMultiplier) : Json(nullptr)},
             {"fpsLimit", season.fpsLimit ? Json(*season.fpsLimit) : Json(nullptr)},
+            {"windowMode", season.windowMode ? Json(*season.windowMode) : Json(nullptr)},
+            {"resolution", season.resolution ? Json(*season.resolution) : Json(nullptr)},
             {"defaultFolder", Narrow(season_game::DefaultFolder(*season_game::Find(known.id)).wstring())}};
     }
     return out;
