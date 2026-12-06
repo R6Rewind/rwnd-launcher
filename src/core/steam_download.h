@@ -67,7 +67,17 @@ public:
     static std::string DownloadedText(uint64_t bytes);
     const State& RunState() const { return state_; }
 
+    static constexpr uint64_t StallMs = 15ull * 60 * 1000, WaitStallMs = 60ull * 60 * 1000;
+    static constexpr const char* StallMessage =
+        "Steam stopped sending the game files. Start the download again to resume.";
+    static constexpr const char* WaitStallMessage = "Steam waited too long for the sign-in. Start the download again.";
+    std::function<void(const std::string&)> onLog;
+    bool CheckStall(uint64_t io, uint64_t now);
+    static bool StallStopOn();
+
 private:
+    void Activity(bool waiting);
+    bool RetryLine(const std::wstring& trimmed);
     bool Prompt(const std::wstring& text);
     bool QrLine(const std::wstring& text);
     void Line(const std::wstring& text);
@@ -82,6 +92,9 @@ private:
     std::optional<std::string> password_;
     std::vector<std::string> secrets_;
     bool codeRejected_ = false;
+    uint64_t activeAt_ = 0, io_ = 0, loggedAt_ = 0;
+    bool waiting_ = false;
+    int retries_ = 0, unlogged_ = 0;
     void* process_ = nullptr;
     void* job_ = nullptr;
     void* stdin_ = nullptr;

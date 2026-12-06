@@ -144,6 +144,8 @@ void SteamDownload::Answer(const std::string& text) {
     if (!GetExitCodeProcess(process_, &code) || code != STILL_ACTIVE) return;
     std::string line = Trim(text) + "\r\n";
     if (Trim(text).size() >= 4) secrets_.push_back(Trim(text));
+    activeAt_ = GetTickCount64();
+    waiting_ = false;
     DWORD written = 0;
     WriteFile(stdin_, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
     SecureZeroMemory(line.data(), line.size());
@@ -207,16 +209,84 @@ bool SteamDownload::Prompt(const std::wstring& text) {
     return false;
 }
 
+void SteamDownload::Activity(bool waiting) {
+    activeAt_ = GetTickCount64();
+    waiting_ = waiting;
+}
+
+bool SteamDownload::RetryLine(const std::wstring& trimmed) {
+    static const wchar_t* const retries[] = {L"Connection timeout downloading",
+                                             L"Encountered error downloading",
+                                             L"Encountered unexpected error downloading",
+                                             L"Connection to Steam failed. Trying again",
+                                             L"Lost connection to Steam",
+                                             L"Retrying Steam3 connection"};
+    bool retry = false;
+    for (auto* r : retries)
+        if (Starts(trimmed, r)) retry = true;
+    if (!retry) return false;
+    retries_++;
+    const uint64_t now = GetTickCount64();
+    if (loggedAt_ && now - loggedAt_ < 60000) {
+        unlogged_++;
+        return true;
+    }
+    std::string text = "Steam retrying: " + download_log::Clean(Narrow(trimmed), secrets_);
+    if (unlogged_) text += " (" + std::to_string(unlogged_) + " more retries since the last line)";
+    unlogged_ = 0;
+    loggedAt_ = now;
+    if (onLog) onLog(text);
+    return true;
+}
+
+bool SteamDownload::StallStopOn() {
+    wchar_t value[8]{};
+    DWORD size = GetEnvironmentVariableW(L"RWND_STEAMSTALL", value, 8);
+    return !(size == 1 && value[0] == L'0');
+}
+
+bool SteamDownload::CheckStall(uint64_t io, uint64_t now) {
+    std::lock_guard lock(mutex_);
+    if (state_.finished || state_.error) return false;
+    if (!activeAt_ || io != io_) {
+        io_ = io;
+        activeAt_ = now;
+        return false;
+    }
+    const uint64_t limit = waiting_ ? WaitStallMs : StallMs;
+    if (now < activeAt_ || now - activeAt_ < limit) return false;
+    const std::string why = waiting_ ? WaitStallMessage : StallMessage;
+    if (onLog)
+        onLog("stalled: nothing from Steam for " + std::to_string((now - activeAt_) / 60000) + " min (" +
+              std::to_string(retries_) +
+              " retries; last line: " + download_log::Clean(state_.lastLine.value_or("none"), secrets_) + ")" +
+              (StallStopOn() ? "" : "; stop is off"));
+    if (!StallStopOn()) {
+        activeAt_ = now;
+        return false;
+    }
+    state_.error = why;
+    return true;
+}
+
 void SteamDownload::Line(const std::wstring& text) {
-    if (QrLine(text)) return;
+    if (QrLine(text)) {
+        Activity(true);
+        return;
+    }
     std::wstring trimmed = TrimW(text);
     if (trimmed.empty()) return;
     state_.lastLine = Narrow(trimmed);
+    if (RetryLine(trimmed)) return;
     if (Contains(trimmed, L"previous 2-factor auth code you have provided is incorrect")) {
         codeRejected_ = true;
+        Activity(true);
         return;
     }
-    if (Prompt(text + L" ")) return;
+    if (Prompt(text + L" ")) {
+        Activity(true);
+        return;
+    }
     auto report = [&](SteamProgress p) {
         if (onProgress) onProgress(p);
     };
@@ -224,9 +294,11 @@ void SteamDownload::Line(const std::wstring& text) {
         if (!state_.error) state_.error = message;
     };
     if (Contains(trimmed, L"Use the Steam Mobile App to confirm")) {
+        Activity(true);
         if (onPrompt) onPrompt({SteamPromptKind::MobileApproval, std::nullopt, false});
         return;
     }
+    Activity(false);
     if (Starts(trimmed, L"Logging '")) {
         report({"Signing in to Steam"});
         return;
@@ -355,7 +427,9 @@ void SteamDownload::ReportWritten(uint64_t bytes) {
 }
 bool SteamDownload::FeedPartial(const std::wstring& text) {
     std::lock_guard lock(mutex_);
-    return text.ends_with(L": ") && Prompt(text);
+    if (!text.ends_with(L": ") || !Prompt(text)) return false;
+    Activity(true);
+    return true;
 }
 
 void SteamDownload::Pump(void* pipe) {
@@ -474,6 +548,7 @@ void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& u
         process_ = pi.hProcess;
         stdin_ = inWrite;
         state_ = State();
+        activeAt_ = GetTickCount64(), io_ = 0, loggedAt_ = 0, waiting_ = false, retries_ = 0, unlogged_ = 0;
     }
     CancelRegistration stop(cancel, [this] {
         std::lock_guard lock(mutex_);
@@ -484,10 +559,18 @@ void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& u
     std::thread ticker([this, &pumping] {
         for (int tick = 0; pumping; tick++) {
             Sleep(100);
-            if (tick % 15 != 14 || !job_) continue;
+            if (tick % 15 != 14) continue;
+            uint64_t io = 0;
             JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION info{};
-            if (QueryInformationJobObject(job_, JobObjectBasicAndIoAccountingInformation, &info, sizeof info, nullptr))
+            if (job_ && QueryInformationJobObject(job_, JobObjectBasicAndIoAccountingInformation, &info, sizeof info,
+                                                  nullptr)) {
                 ReportWritten(info.IoInfo.WriteTransferCount);
+                io = info.IoInfo.ReadTransferCount + info.IoInfo.WriteTransferCount + info.IoInfo.OtherTransferCount;
+            }
+            if (CheckStall(io, GetTickCount64())) {
+                std::lock_guard lock(mutex_);
+                Kill();
+            }
         }
     });
     Pump(outRead);

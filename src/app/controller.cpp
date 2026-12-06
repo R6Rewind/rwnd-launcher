@@ -486,6 +486,13 @@ void Controller::WireSteam(SteamDownload& download) {
     };
 }
 
+void Controller::LogSteamLines(SteamDownload& download, const fs::path& folder) {
+    download.onLog = [this, folder](const std::string& text) {
+        if (mode_ != StartMode::Preview)
+            download_log::Append(download_log::File(), download_log::Line(UtcNowTicks(), "steam", folder, text));
+    };
+}
+
 SteamJob Controller::GameJob(first_run::Size size) {
     SteamJob job = SteamJob::ParaBellum();
     if (size != first_run::Size::Full) {
@@ -1760,6 +1767,7 @@ void Controller::Register() {
             RememberDownload(target, "running", repair ? "repair" : "");
             SteamDownload download;
             WireSteam(download);
+            LogSteamLines(download, target);
             {
                 std::lock_guard lock(steamMutex_);
                 download_ = &download;
@@ -2481,6 +2489,7 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
         }
         SteamDownload download;
         WireSteam(download);
+        LogSteamLines(download, folder);
         {
             std::lock_guard lock(steamMutex_);
             download_ = &download;
@@ -2492,15 +2501,25 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
                 c->download_ = nullptr;
             }
         } clear{this};
+        auto log = [&](const char* what, const std::string& text) {
+            if (mode_ != StartMode::Preview)
+                download_log::Append(download_log::File(), download_log::Line(UtcNowTicks(), what, folder, text));
+        };
+        log("start", std::string(t.name) + (list ? " (file list)" : "") + (user ? " password sign-in" : " QR sign-in"));
         try {
             download.Run(season_game::Job(t, list), user, Str(p, "password"), folder, Bool(p, "remember"), cancel);
         } catch (const Error& e) {
+            if (e.kind == ErrorKind::Canceled)
+                log("stopped by you", "");
+            else
+                log("error", download.Redact(e.what()) + (e.status ? " (code " + std::to_string(e.status) + ")" : ""));
             if (e.kind == ErrorKind::Http)
                 Throw(ErrorKind::Http,
                       "Couldn't get the Steam downloader from GitHub. Check your connection and try again.", e.status);
             if (e.kind == ErrorKind::Canceled) throw;
             Throw(e.kind, download.Redact(e.what()), e.status);
         }
+        log("done", "");
     };
     if (method == "steam.download") {
         fs::path target;

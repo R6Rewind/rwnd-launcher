@@ -41,6 +41,7 @@ private:
                           int64_t gameStillNeeded, const CancelToken& cancel);
     Json OutbreakJson();
     void WireSteam(SteamDownload& download);
+    void LogSteamLines(SteamDownload& download, const fs::path& folder);
     Json SeasonCall(const std::string& method, const season_game::Target& target, const Json& p,
                     const CancelToken& cancel);
     Json SeasonGamesJson();
