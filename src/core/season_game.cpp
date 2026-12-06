@@ -361,28 +361,9 @@ TextureCheck CheckTextures(const Target& target, const fs::path& root, const fs:
             cancel.ThrowIfCanceled();
             const std::wstring lower = ToLowerW(file.filename().wstring());
             if (Tier(lower) < 0 || !season_game::LeftOut(lower, result.onDisk)) continue;
-            auto entry = listed.find(lower);
-            auto stamp = StampOf(file);
-            if (entry == listed.end() || !stamp) continue;
-            const std::string name = Narrow(lower), text = StampText(*stamp);
+            if (listed.find(lower) == listed.end() || !StampOf(file)) continue;
+            const std::string name = Narrow(lower);
             result.extra++;
-            if (auto it = known.find(name); it != known.end() && it->second == HashedPrefix + text) {
-                good[name] = it->second;
-                continue;
-            }
-            bool same = false;
-            if (stamp->size == entry->second->size) {
-                try {
-                    same = Sha256File(file, &cancel) == entry->second->sha256;
-                } catch (const Error& e) {
-                    if (e.kind == ErrorKind::Canceled) throw;
-                    continue;
-                }
-            }
-            if (same) {
-                good[name] = HashedPrefix + text;
-                continue;
-            }
             good.erase(name);
             try {
                 DeleteFileIfExists(file);
