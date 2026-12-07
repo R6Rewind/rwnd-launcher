@@ -245,21 +245,30 @@ bool SteamDownload::StallStopOn() {
     return !(size == 1 && value[0] == L'0');
 }
 
+bool SteamDownload::ListRuleOn() {
+    wchar_t value[8]{};
+    DWORD size = GetEnvironmentVariableW(L"RWND_STEAMLIST", value, 8);
+    return !(size == 1 && value[0] == L'0');
+}
+
 bool SteamDownload::CheckStall(uint64_t io, uint64_t now) {
     std::lock_guard lock(mutex_);
     if (state_.finished || state_.error) return false;
-    if (!activeAt_ || io != io_) {
+    const bool listRule = ListRuleOn();
+    const bool moved = listRule ? io < io_ || io - io_ >= StallIoBytes : io != io_;
+    if (!activeAt_ || moved) {
         io_ = io;
         activeAt_ = now;
         return false;
     }
-    const uint64_t limit = waiting_ ? WaitStallMs : StallMs;
+    const bool listing = listRule && listing_ && !waiting_;
+    const uint64_t limit = waiting_ ? WaitStallMs : listing ? ListStallMs : StallMs;
     if (now < activeAt_ || now - activeAt_ < limit) return false;
-    const std::string why = waiting_ ? WaitStallMessage : StallMessage;
+    const std::string why = waiting_ ? WaitStallMessage : listing ? ListStallMessage : StallMessage;
     if (onLog)
         onLog("stalled: nothing from Steam for " + std::to_string((now - activeAt_) / 60000) + " min (" +
-              std::to_string(retries_) +
-              " retries; last line: " + download_log::Clean(state_.lastLine.value_or("none"), secrets_) + ")" +
+              std::to_string(retries_) + " retries; " + (listing ? "files list step; " : "") +
+              "last line: " + download_log::Clean(state_.lastLine.value_or("none"), secrets_) + ")" +
               (StallStopOn() ? "" : "; stop is off"));
     if (!StallStopOn()) {
         activeAt_ = now;
@@ -288,6 +297,7 @@ void SteamDownload::Line(const std::wstring& text) {
         return;
     }
     auto report = [&](SteamProgress p) {
+        listing_ = p.stage.find("Getting the game files list") != std::string::npos;
         if (onProgress) onProgress(p);
     };
     auto fail = [&](const std::string& message) {
@@ -549,6 +559,7 @@ void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& u
         stdin_ = inWrite;
         state_ = State();
         activeAt_ = GetTickCount64(), io_ = 0, loggedAt_ = 0, waiting_ = false, retries_ = 0, unlogged_ = 0;
+        listing_ = false;
     }
     CancelRegistration stop(cancel, [this] {
         std::lock_guard lock(mutex_);

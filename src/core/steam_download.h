@@ -71,6 +71,10 @@ public:
     static constexpr const char* StallMessage =
         "Steam stopped sending the game files. Start the download again to resume.";
     static constexpr const char* WaitStallMessage = "Steam waited too long for the sign-in. Start the download again.";
+    static constexpr uint64_t ListStallMs = 5ull * 60 * 1000, StallIoBytes = 4ull * 1024 * 1024;
+    static constexpr const char* ListStallMessage =
+        "Steam didn't send the game files list. Start the download again. If it stops here again, try again later or on another network.";
+    static bool ListRuleOn();
     std::function<void(const std::string&)> onLog;
     bool CheckStall(uint64_t io, uint64_t now);
     static bool StallStopOn();
@@ -94,6 +98,7 @@ private:
     bool codeRejected_ = false;
     uint64_t activeAt_ = 0, io_ = 0, loggedAt_ = 0;
     bool waiting_ = false;
+    bool listing_ = false;
     int retries_ = 0, unlogged_ = 0;
     void* process_ = nullptr;
     void* job_ = nullptr;

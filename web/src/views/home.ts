@@ -112,7 +112,8 @@ export interface ServerChoice {
 }
 const REGION_NAMES: Record<string, string> = {
     na : 'North America',
-    eu : 'Europe'
+    eu : 'Europe',
+    oce : 'Oceania'
 };
 
 export interface SeasonEntry {
