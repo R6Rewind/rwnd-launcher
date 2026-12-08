@@ -2312,6 +2312,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             throw;
         }
         playing.unlock();
+        game.process = game_launcher::LimitGameHandle(game.process);
         std::thread([this, game, id, name = profile.displayName, root] {
             Observe(game.process, id, name, game.sessionId, root, false);
         }).detach();
