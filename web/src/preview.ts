@@ -378,6 +378,13 @@ async function renderFirstRun(screen: string): Promise<boolean> {
     case '26-servers-open':
         (await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'))).previewServersOpen();
         return true;
+    case '42-vulkan-ask': {
+        shell.busy = false;
+        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), SEASONS_TESTER_INSTALLED);
+        home.previewSeason('shadowlegacy');
+        home.previewGraphics();
+        return true;
+    }
     case '29-home-season-vote':
         (await homeWith(READY_SAMPLE, 'medium'))
             .previewVote('Next season: Round 1 of 2', 'Which season should RWND play next?');

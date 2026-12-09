@@ -558,6 +558,10 @@ void Installation::Uninstall() {
     RegDeleteTreeW(HKEY_CURRENT_USER, UninstallKey);
     RegDeleteKeyW(HKEY_CURRENT_USER, UninstallKey);
     SetStartsWithWindows(false);
+    try {
+        sl_play::UnregisterVulkanLayers();
+    } catch (...) {
+    }
     PatchFiles::RemoveRetired(directory);
     payload::RemoveUnpacked(directory, port_installer::IsShipped);
     auto files = payload::Files();

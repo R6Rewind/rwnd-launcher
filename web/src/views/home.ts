@@ -183,6 +183,7 @@ export interface HomeView extends View {
     previewSize(): SizeView;
     previewServersOpen(): void;
     previewVote(title: string, question: string|null): void;
+    previewGraphics(): void;
     previewUninstall(list: UninstallList, ticked: string[], confirm: boolean): void;
     previewLaunchProgress(title: string, detail: string): void;
     previewMessages(state: ChatState, open: string, history: ChatMessage[], draft?: string): void;
@@ -341,6 +342,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
 
     const instancesText = h('div.body.nowrap');
     const messageToggle = new Toggle(() => saveToggles());
+    const vulkanToggle = new Toggle(on => { void saveVulkan(on); });
     const friendToggle = new Toggle(() => saveToggles()), updateToggle = new Toggle(() => saveToggles()),
           trayToggle = new Toggle(() => saveToggles());
     const startupToggle = new Toggle(v => setStartup(v));
@@ -445,6 +447,10 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const menu = h('div.menu.glass-strong.hidden', menuHeader, menuAccounts, h('div.sep'), addAccountItem, signOutItem);
     const menuCatcher = h('div.menu-catcher.hidden');
 
+    const vulkanRow = h('div.gear-mouse.hidden',
+                        h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Vulkan'),
+                          h('div.body', 'Use Vulkan in place of DirectX 11.')),
+                        vulkanToggle.el);
     const gearItem = (glyph: string, label: string) =>
         h('button.row-button', {type : 'button'}, h('div.item', icon(glyph), h('span.strong', label))) as
         HTMLButtonElement;
@@ -472,8 +478,17 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Resolution')),
               resolutionBox.box),
             h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'FPS limit'), fpsHint),
-              fps.box, fpsToggle.el)));
+              fps.box, fpsToggle.el),
+            vulkanRow));
     const steamDialog = outbreakDialog(choice => updateOutbreak(choice), () => outbreakCall?.cancel());
+    const graphicsDialog = confirmDialog({
+        eyebrow : 'GRAPHICS',
+        glyph : '\uE7F4',
+        title : 'Use Vulkan?',
+        text : 'Normal is DirectX 11. You can change this later in the gear menu.',
+        ok : 'Normal',
+        cancel : 'Vulkan'
+    });
     const voteDialog = confirmDialog(
         {eyebrow : 'SEASON VOTE', glyph : '\uE73E', title : '', text : '', ok : 'Open vote', cancel : 'Later'});
     const voteAsked = new Set<string>();
@@ -490,7 +505,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         },
     });
     const el = h('div', {style : {position : 'absolute', inset : '0'}}, ambient.el, h('div.home', left, center, right),
-                 menuCatcher, menu, gearMenu, steamDialog.el, voteDialog.el, uninstallGameDialog.el, picker.el);
+                 menuCatcher, menu, gearMenu, steamDialog.el, voteDialog.el, uninstallGameDialog.el, graphicsDialog.el,
+                 picker.el);
 
     const state = (a: Account) => a.inGame ? 'In game' : a.canSignInSilently ? 'Ready' : 'Sign-in needed';
 
@@ -1533,6 +1549,16 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             shell.showUpdatePrompt();
             return;
         }
+        const slGame = season.id === SL_ID ? snapshot?.seasonGames?.[SL_ID] : undefined;
+        if (slGame?.vulkanOffered && !slGame.vulkanAsked) {
+            const vulkan = !(await graphicsDialog.ask());
+            try {
+                snapshot = await rpc<Snapshot>('seasons.settings.update', {season : SL_ID, vulkan, vulkanAsked : true});
+            } catch (e) {
+                shell.showToast(messageOf(e));
+                return;
+            }
+        }
 
         shell.busy = true;
         switcher.disabled = true;
@@ -1649,6 +1675,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         showMouse(game?.mouseMultiplier ?? null);
         showFps(game?.fpsLimit ?? null);
         showDisplay(game?.windowMode ?? null, game?.resolution ?? null);
+        showVulkan(which);
         show(gearMenu, true);
         gearMenu.animate([ {opacity : 0}, {opacity : 1} ], {duration : 150});
         (sizeItem as HTMLElement).focus();
@@ -1924,6 +1951,20 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     };
     overlayKeyReset.onclick = () => { void saveOverlayKey('Shift+F2'); };
 
+    function showVulkan(which: GameTarget) {
+        const game = which.season === SL_ID ? snapshot?.seasonGames?.[SL_ID] : undefined;
+        vulkanToggle.checked = !!game?.vulkan;
+        show(vulkanRow, !!game?.vulkanOffered);
+    }
+    async function saveVulkan(on: boolean) {
+        try {
+            snapshot = await rpc<Snapshot>('seasons.settings.update', {season : SL_ID, vulkan : on});
+        } catch (e) {
+            shell.showToast(messageOf(e));
+        }
+        showVulkan(pickedTarget());
+    }
+
     async function saveToggles() {
         snapshot = await rpc<Snapshot>('prefs.update', {
             friendNotifications : friendToggle.checked,
@@ -2056,6 +2097,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         previewGearMenu() { openGear(); },
         previewServersOpen() { openServers(true); },
         previewVote(title, question) { void voteDialog.ask({title, text : question || 'Pick the next season.'}); },
+        previewGraphics() { void graphicsDialog.ask(); },
         previewUninstall(list, ticked, confirm) {
             checkNav('settings');
             showPage(settingsPage);

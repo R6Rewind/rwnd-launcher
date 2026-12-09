@@ -72,6 +72,9 @@ export interface SeasonGame {
     windowMode: number|null;
     resolution: string|null;
     defaultFolder: string;
+    vulkanOffered?: boolean;
+    vulkan?: boolean;
+    vulkanAsked?: boolean;
 }
 export interface GameTarget {
     season: string|null;

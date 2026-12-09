@@ -334,7 +334,7 @@ std::map<Guid, InstanceProcess> GameInstanceGuard::Running(const fs::path& insta
     InstanceFolders::RequireNoReparse(instancesRoot);
     std::vector<ProcessInfo> games;
     try {
-        games = ProcessesByName(L"RainbowSix.exe", true);
+        games = GameProcesses(true);
     } catch (const Error&) {
         Throw(ErrorKind::InvalidOperation,
               "Cannot check a running game. Use the same Windows permissions for the launcher and games.");
@@ -374,7 +374,7 @@ void GameInstanceGuard::Stop(const InstanceProcess& game) {
     std::wstring path(32768, L'\0');
     DWORD n = static_cast<DWORD>(path.size());
     if (!QueryFullProcessImageNameW(process, 0, path.data(), &n) ||
-        !IEquals(fs::path(path.substr(0, n)).filename().wstring(), L"RainbowSix.exe"))
+        !IsGameExeName(fs::path(path.substr(0, n)).filename().wstring()))
         return;
     if (ProcessStartTicks(process).value_or(-1) != game.startUtcTicks) return;
     struct Find {
@@ -436,13 +436,13 @@ int GameInstanceGuard::CheckAndChoosePort(const fs::path& instancesRoot, const G
     if (original) {
         std::vector<ProcessInfo> games;
         try {
-            games = ProcessesByName(L"RainbowSix.exe", true);
+            games = GameProcesses(true);
         } catch (const Error&) {
             Throw(ErrorKind::InvalidOperation,
                   "Cannot check a running game. Use the same Windows permissions for the launcher and games.");
         }
         for (auto& g : games)
-            if (IEquals(g.exePath, (*original / L"RainbowSix.exe").wstring()))
+            if (IsGameExeIn(g.exePath, *original))
                 Throw(ErrorKind::InvalidOperation,
                       "Close the game launched from the original folder before using account instances.");
     }

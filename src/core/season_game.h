@@ -20,6 +20,8 @@ struct Target {
     int64_t steamBytes;
     const char* exeSha256;
     std::span<const game_files::Entry> files;
+    const wchar_t* vulkanExe = nullptr;
+    const char* vulkanExeSha256 = nullptr;
 };
 
 const Target* Find(const std::string& id);

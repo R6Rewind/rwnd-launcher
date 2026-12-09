@@ -19,6 +19,8 @@ struct SeasonPrefs {
     std::optional<int> fpsLimit;
     std::optional<int> windowMode;
     std::optional<std::string> resolution;
+    bool vulkan = false;
+    bool vulkanAsked = false;
     Json ToJson() const;
     static SeasonPrefs FromJson(const Json& json);
 };

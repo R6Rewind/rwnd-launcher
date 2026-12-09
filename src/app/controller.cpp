@@ -1089,8 +1089,13 @@ void Controller::Register() {
                 Throw(ErrorKind::Argument, "Enter a whole number from 30 to 1000.");
         }
         const DisplayChange display = ParseDisplayChange(p);
+        const std::optional<bool> vulkan = GetBool(p, "vulkan");
+        if (vulkan && !target->vulkanExe) Throw(ErrorKind::Argument, "This game has no Vulkan version.");
+        const bool vulkanAsked = GetBool(p, "vulkanAsked").value_or(false);
         SavePrefs([&](Preferences& prefs) {
             auto& season = prefs.seasons[target->id];
+            if (vulkan) season.vulkan = *vulkan;
+            if (vulkan || vulkanAsked) season.vulkanAsked = true;
             if (mouse) season.mouseMultiplier = *mouse;
             if (fps) season.fpsLimit = *fps;
             if (display.windowMode) season.windowMode = *display.windowMode;
@@ -2193,6 +2198,12 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
              "Linking " + profile.displayName + "'s Shadow Legacy copy. The first launch can take a minute.");
         sl_play::CopySync synced;
         fs::path root = sl_play::Prepare(source, instances, id, &synced);
+        const bool vulkan = [&] {
+            Preferences prefs = Prefs();
+            auto it = prefs.seasons.find(target.id);
+            return target.vulkanExe && it != prefs.seasons.end() && it->second.vulkan;
+        }();
+        if (vulkan) sl_play::PrepareVulkanExecutable(source, root);
         std::string namesLine;
         if (auto moved = season_names::MoveOldNames(root)) {
             std::lock_guard lock(crashMutex_);
@@ -2224,7 +2235,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             Throw(ErrorKind::InvalidOperation, app_control::Message(state));
         };
         refuseIfBlocked("before-start");
-        if (auto runtime = runtime_check::Missing(root)) {
+        if (auto runtime = runtime_check::Missing(root, vulkan)) {
             play_content::ContentLog missing;
             missing.Line(std::string("launch=blocked runtime before-start ") + runtime_check::Name(*runtime));
             missing.Write(root);
@@ -2279,9 +2290,13 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
         LaunchTicket ticket = api_->Ticket(login, sl_play::Season, cancel);
         StartedGame game;
         try {
-            const std::vector<std::pair<std::wstring, std::wstring>> environment = {
+            std::vector<std::pair<std::wstring, std::wstring>> environment = {
                 {L"R6REWIND_SL_BOOT_LOGIN", settings::Flag("slBootLogin") ? L"1" : L"0"}};
-            game = game_launcher::Start(root, profile, ticket.ticket, sl_play::ApiBase, port, cancel, {}, environment);
+            if (vulkan)
+                for (auto& variable : sl_play::VulkanEnvironment(root)) environment.push_back(std::move(variable));
+            game = game_launcher::Start(root, profile, ticket.ticket, sl_play::ApiBase, port, cancel, {}, environment,
+                                        {},
+                                        vulkan ? std::wstring(target.vulkanExe) : std::wstring(L"RainbowSix.exe"));
         } catch (const game_launcher::ExitedBeforeConnection& e) {
             refuseIfBlocked("exit", e.code);
             if (e.code >= 0x0AC00001u && e.code <= 0x0AC00003u) {
@@ -2290,7 +2305,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
                       "RWND protection is missing or damaged. Restart RWND and press Play again.");
             }
             if (e.code == runtime_check::DllNotFound) {
-                auto runtime = runtime_check::Missing(root);
+                auto runtime = runtime_check::Missing(root, vulkan);
                 play_content::ContentLog missing;
                 missing.Line(std::string("launch=blocked runtime exit ") +
                              (runtime ? runtime_check::Name(*runtime) : "other"));
@@ -2398,6 +2413,9 @@ Json Controller::SeasonGamesJson() {
             {"fpsLimit", season.fpsLimit ? Json(*season.fpsLimit) : Json(nullptr)},
             {"windowMode", season.windowMode ? Json(*season.windowMode) : Json(nullptr)},
             {"resolution", season.resolution ? Json(*season.resolution) : Json(nullptr)},
+            {"vulkanOffered", season_game::Find(known.id)->vulkanExe != nullptr},
+            {"vulkan", season.vulkan && season_game::Find(known.id)->vulkanExe != nullptr},
+            {"vulkanAsked", season.vulkanAsked},
             {"defaultFolder", Narrow(season_game::DefaultFolder(*season_game::Find(known.id)).wstring())}};
     }
     return out;
@@ -2411,7 +2429,7 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
         return prefs.seasons[id];
     };
     auto running = [](const fs::path& folder) {
-        for (auto name : {L"RainbowSix.exe", L"RainbowSix_BE.exe"})
+        for (auto name : {L"RainbowSix.exe", L"RainbowSix_BE.exe", L"RainbowSix_Vulkan.exe"})
             for (auto& process : ProcessesByName(name, false))
                 if (!folder.empty() && InstanceFolders::Within(process.exePath, folder.wstring())) return true;
         return false;
@@ -2717,6 +2735,7 @@ void Controller::PreviewNext() {
                                                "39-season-install-folder",
                                                "40-season-install-size",
                                                "41-season-size-switch",
+                                               "42-vulkan-ask",
                                                "s1-home-sl",
                                                "s2-home-sl-install",
                                                "s3-home-pb-ended",

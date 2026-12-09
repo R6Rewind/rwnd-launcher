@@ -56,7 +56,9 @@ const Target& ShadowLegacy() {
         {{377238, 693505476132312360ull}, {377237, 3265954110064157115ull}, {359551, 5436378897406471956ull}},
         94'362'305'851,
         "d05efb276fdbcb28904e4be6aedd2ed0ebe646908845928f7e308d5a53b70e10",
-        std::span<const game_files::Entry>(ShadowLegacyFiles)};
+        std::span<const game_files::Entry>(ShadowLegacyFiles),
+        L"RainbowSix_Vulkan.exe",
+        "988b8b2d6ee6abf0021f3935546106985e3c87ba8381f21b8081c6fecc3f5f2d"};
     return target;
 }
 

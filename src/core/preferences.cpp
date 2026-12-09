@@ -26,6 +26,8 @@ SeasonPrefs SeasonPrefs::FromJson(const Json& json) {
     if (auto mode = GetInt(json, "WindowMode"); mode && *mode >= 0 && *mode <= 2)
         p.windowMode = static_cast<int>(*mode);
     p.resolution = GetString(json, "Resolution");
+    p.vulkan = GetBool(json, "Vulkan").value_or(false);
+    p.vulkanAsked = GetBool(json, "VulkanAsked").value_or(false) || p.vulkan;
     return p;
 }
 
@@ -38,6 +40,8 @@ Json SeasonPrefs::ToJson() const {
     j["FpsLimit"] = fpsLimit ? Json(*fpsLimit) : Json(nullptr);
     if (windowMode) j["WindowMode"] = *windowMode;
     if (resolution) j["Resolution"] = *resolution;
+    if (vulkan) j["Vulkan"] = true;
+    if (vulkanAsked) j["VulkanAsked"] = true;
     return j;
 }
 

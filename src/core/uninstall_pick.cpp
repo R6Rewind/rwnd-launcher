@@ -167,7 +167,7 @@ first_run::UninstallPlan SeasonPlan(const season_game::Target& target, const fs:
 }
 
 bool GameRunsIn(const std::vector<fs::path>& folders) {
-    for (auto name : {L"RainbowSix.exe", L"RainbowSix_BE.exe"})
+    for (auto name : {L"RainbowSix.exe", L"RainbowSix_BE.exe", L"RainbowSix_Vulkan.exe"})
         for (auto& process : ProcessesByName(name, false))
             for (auto& folder : folders)
                 if (!folder.empty() && (process.exePath.empty() || Inside(process.exePath, folder))) return true;

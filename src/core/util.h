@@ -222,6 +222,10 @@ struct ProcessInfo {
     int64_t startUtcTicks;
 };
 std::vector<ProcessInfo> ProcessesByName(std::wstring_view exeName, bool requirePath);
+inline constexpr const wchar_t* GameExeNames[] = {L"RainbowSix.exe", L"RainbowSix_Vulkan.exe"};
+std::vector<ProcessInfo> GameProcesses(bool requirePath);
+bool IsGameExeIn(std::wstring_view exePath, const std::filesystem::path& root);
+bool IsGameExeName(std::wstring_view fileName);
 std::optional<int64_t> ProcessStartTicks(void* processHandle);
 std::wstring CurrentUserSid();
 std::wstring CurrentUserName();

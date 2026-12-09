@@ -878,6 +878,23 @@ std::optional<int64_t> ProcessStartTicks(void* processHandle) {
            FileTimeEpochTicks;
 }
 
+std::vector<ProcessInfo> GameProcesses(bool requirePath) {
+    std::vector<ProcessInfo> out;
+    for (auto name : GameExeNames)
+        for (auto& process : ProcessesByName(name, requirePath)) out.push_back(std::move(process));
+    return out;
+}
+bool IsGameExeName(std::wstring_view fileName) {
+    for (auto name : GameExeNames)
+        if (IEquals(fileName, std::wstring_view(name))) return true;
+    return false;
+}
+bool IsGameExeIn(std::wstring_view exePath, const std::filesystem::path& root) {
+    for (auto name : GameExeNames)
+        if (IEquals(exePath, std::wstring_view((root / name).wstring()))) return true;
+    return false;
+}
+
 std::vector<ProcessInfo> ProcessesByName(std::wstring_view exeName, bool requirePath) {
     std::vector<ProcessInfo> out;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
