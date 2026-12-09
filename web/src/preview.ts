@@ -60,7 +60,8 @@ function sample(home: ReturnType<typeof homeView>) {
                 friend('AquaNova', true), friend('IamMorrison', true), friend('CrimsonWhisper', true),
                 friend('StellarEcho', false), friend('NebulaKnight', false)
             ],
-            requests : [ {person : {username : 'Player3', avatarUrl : null, online : true}, direction : 'Incoming'} ]
+            requests : [ 'Player3', 'Thermite_Tess', 'ValkyrieV', 'SledgeHam', 'MiraMira', 'BanditBoss' ].map(
+                username => ({person : {username, avatarUrl : null, online : true}, direction : 'Incoming' as const}))
         },
         {
             onlinePlayers : 14,

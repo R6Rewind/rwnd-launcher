@@ -613,6 +613,10 @@ input { font: inherit; outline: none; }
 .featured.ended-season .hero .display { color: var(--muted); }
 .btn.glass.danger { color: var(--bad); }
 .blocked-head { cursor: pointer; }
+.request-stack { cursor: pointer; }
+.request-stack .stack { display: flex; align-items: center; flex-shrink: 0; }
+.request-stack .stack .avatar { box-shadow: 0 0 0 2px var(--panel); border-radius: 50%; }
+.request-stack .stack .avatar + .avatar { margin-left: -10px; }
 .blocked-head .chev { font-size: 10px; margin-left: 8px; color: var(--muted); transition: transform 0.15s; }
 .blocked-head.open .chev { transform: rotate(90deg); }
 

@@ -1352,23 +1352,38 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         const outgoing =
             friends.requests.filter(r => r.direction === 'Outgoing' && r.person && match(r.person.username));
         if (incoming.length) {
-            section('Requests', incoming.length);
-            for (const r of incoming)
-                socialList.append(actionRow(r.person!, 'Wants to be friends', colors.accent, [
-                    {
-                        label : 'Accept',
-                        style : 'primary',
-                        action : 'accept',
-                        done : `You and ${r.person!.username} are now friends.`
-                    },
-                    {
-                        label : '',
-                        style : 'chrome',
-                        action : 'remove',
-                        done : `Declined ${r.person!.username}'s request.`,
-                        tip : 'Decline'
-                    }
-                ]));
+            const foldable = incoming.length > 3 && filter.length === 0;
+            if (foldable) {
+                const head = h('div.section-head.blocked-head' + (requestsOpen ? '.open' : '') +
+                                   (socialList.children.length === 0 ? '.first' : ''),
+                               h('div.body', 'Requests'), h('div.badge', h('span.eyebrow', String(incoming.length))),
+                               icon(GLYPH_CHEVRON, 'chev'));
+                head.onclick = () => {
+                    requestsOpen = !requestsOpen;
+                    renderSocial();
+                };
+                socialList.append(head);
+            } else
+                section('Requests', incoming.length);
+            if (foldable && !requestsOpen)
+                socialList.append(requestStack(incoming.map(r => r.person!)));
+            else
+                for (const r of incoming)
+                    socialList.append(actionRow(r.person!, 'Wants to be friends', colors.accent, [
+                        {
+                            label : 'Accept',
+                            style : 'primary',
+                            action : 'accept',
+                            done : `You and ${r.person!.username} are now friends.`
+                        },
+                        {
+                            label : '',
+                            style : 'chrome',
+                            action : 'remove',
+                            done : `Declined ${r.person!.username}'s request.`,
+                            tip : 'Decline'
+                        }
+                    ]));
         }
         if (outgoing.length) {
             section('Sent', outgoing.length);
@@ -1410,6 +1425,19 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             socialList.append(note('No friends yet. Search for a player above to send a request.'));
         else if (shownOnline.length + shownOffline.length + incoming.length + outgoing.length === 0)
             socialList.append(note('No one matches that name.'));
+    }
+
+    let requestsOpen = false;
+    function requestStack(people: Person[]) {
+        const faces = h('div.stack', ...people.slice(0, 5).map(p => avatar(24, p.username, p.avatarUrl)));
+        const view = h('button.btn.glass', {type : 'button'}, 'View all') as HTMLButtonElement;
+        const row = h('div.person.request-stack', faces,
+                      h('div.who', h('div.strong.nowrap', `${people.length} requests`)), h('div.actions', view));
+        row.onclick = () => {
+            requestsOpen = true;
+            renderSocial();
+        };
+        return row;
     }
 
     let blockedOpen = false;
