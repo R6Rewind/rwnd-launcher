@@ -1,7 +1,7 @@
 import {rpc} from '../bridge';
 import {h, icon, tracked} from '../dom';
 
-export const LegalVersion = '2026-11-23';
+export const LegalVersion = '2026-12-10';
 export const openLegal = (page: 'terms'|'privacy') => rpc('shell.openWebsite', {path : `legal/${page}`});
 
 export function legalDialog(onAgree: () => void): HTMLElement {

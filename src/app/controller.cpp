@@ -34,7 +34,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace rwnd::app {
 
-constexpr const char* LegalVersion = "2026-11-23";
+constexpr const char* LegalVersion = "2026-12-10";
 
 namespace {
 
