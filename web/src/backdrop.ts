@@ -15,6 +15,7 @@ export function setMedia(urls: string[]) {
 const all = new Set<MediaBackdrop>();
 export function setVisible(visible: boolean) {
     for (const m of all) visible ? m.resume() : m.pause();
+    for (const f of snows) f.running(visible);
 }
 
 export class MediaBackdrop {
@@ -201,5 +202,87 @@ export class AmbientBackdrop {
         r.addColorStop(1, 'rgba(0,0,0,0.588)');
         ctx.fillStyle = r;
         ctx.fillRect(0, 0, W, H);
+    }
+}
+
+const snows = new Set<Snow>();
+export class Snow {
+    readonly el: HTMLCanvasElement;
+    private flakes: {x: number; y : number; r : number; v : number; drift : number; phase : number; a : number}[] = [];
+    private frame = 0;
+    private last = 0;
+    private visible = true;
+
+    constructor(force = false) {
+        this.el = h('canvas.snow') as HTMLCanvasElement;
+        const december = new Date().getMonth() === 11;
+        const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (!(force || december) || calm) {
+            this.el.classList.add('hidden');
+            return;
+        }
+        snows.add(this);
+        for (let i = 0; i < 70; i++) this.flakes.push(this.flake(Math.random()));
+        new ResizeObserver(() => this.size()).observe(this.el);
+        this.running(true);
+    }
+
+    private flake(y: number) {
+        const r = 0.6 + Math.random() * 1.6;
+        return {
+            x : Math.random(),
+            y,
+            r,
+            v : 0.025 + r * 0.018,
+            drift : 0.004 + Math.random() * 0.01,
+            phase : Math.random() * Math.PI * 2,
+            a : 0.25 + Math.random() * 0.45
+        };
+    }
+
+    private size() {
+        const ratio = window.devicePixelRatio || 1;
+        this.el.width = Math.max(1, Math.round(this.el.clientWidth * ratio));
+        this.el.height = Math.max(1, Math.round(this.el.clientHeight * ratio));
+    }
+
+    running(on: boolean) {
+        this.visible = on;
+        if (on && !this.frame) {
+            this.last = performance.now();
+            this.frame = requestAnimationFrame(t => this.tick(t));
+        }
+        if (!on && this.frame) {
+            cancelAnimationFrame(this.frame);
+            this.frame = 0;
+        }
+    }
+
+    private tick(now: number) {
+        this.frame = 0;
+        if (!this.visible) return;
+        const dt = Math.min((now - this.last) / 1000, 0.1);
+        this.last = now;
+        const c = this.el.getContext('2d');
+        const w = this.el.width, hgt = this.el.height;
+        if (c && w > 1 && hgt > 1 && this.el.isConnected) {
+            c.clearRect(0, 0, w, hgt);
+            const scale = (window.devicePixelRatio || 1);
+            for (const f of this.flakes) {
+                f.y += f.v * dt;
+                f.phase += dt * 0.8;
+                f.x += Math.sin(f.phase) * f.drift * dt;
+                if (f.y > 1.02) Object.assign(f, this.flake(-0.02));
+                if (f.x < -0.02)
+                    f.x += 1.04;
+                else if (f.x > 1.02)
+                    f.x -= 1.04;
+                c.beginPath();
+                c.arc(f.x * w, f.y * hgt, f.r * scale, 0, Math.PI * 2);
+                c.fillStyle = `rgba(255, 255, 255, ${f.a})`;
+                c.fill();
+            }
+        }
+        this.frame = requestAnimationFrame(t => this.tick(t));
     }
 }

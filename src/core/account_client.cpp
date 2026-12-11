@@ -642,6 +642,38 @@ static Json HttpsPicture(const Json& j, std::string_view name) {
     return *value;
 }
 
+Json AccountClient::RecentMatches(const Guid& playerId, const CancelToken& cancel) {
+    HttpRequest request;
+    request.url = ResolveUrl(ShadowLegacyApiBase(), "players/" + playerId.D() + "/matches?page=1");
+    request.timeoutMs = 10000;
+    HttpResponse response = http_->Send(request, cancel);
+    if (!response.IsSuccess()) ThrowStatus(response.status);
+    Json body = ParseJson(response.body);
+    Json items = Json::array();
+    if (const Json* rows = body.is_object() ? Field(body, "items") : nullptr; rows && rows->is_array())
+        for (const auto& r : *rows) {
+            if (!r.is_object() || items.size() >= 5) continue;
+            try {
+                auto number = [&](std::string_view n) -> Json {
+                    auto v = GetDouble(r, n);
+                    return v ? Json(*v) : Json(nullptr);
+                };
+                items.push_back(Json{{"map", ShortText(r, "map", 32)},
+                                     {"outcome", ShortText(r, "outcome", 12)},
+                                     {"playlist", ShortText(r, "playlist", 16)},
+                                     {"kills", GetInt(r, "kills").value_or(0)},
+                                     {"deaths", GetInt(r, "deaths").value_or(0)},
+                                     {"ratingBefore", number("ratingBefore")},
+                                     {"ratingAfter", number("ratingAfter")},
+                                     {"rolledBack", GetBool(r, "rolledBack").value_or(false)},
+                                     {"endedAt", ShortText(r, "endedAt", 40)}});
+            } catch (const Error& e) {
+                if (e.kind == ErrorKind::Canceled) throw;
+            }
+        }
+    return items;
+}
+
 Json AccountClient::Leaderboard(const std::string& search, const CancelToken& cancel) {
     std::string query = "leaderboard/details?page=1";
     std::string term = Trim(search);

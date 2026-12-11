@@ -1,7 +1,7 @@
 import {on, rpc, isCanceled, kindOf, messageOf, RpcError} from '../bridge';
 import {h, icon, show, svg, tracked} from '../dom';
 import {rBlock} from '../brand';
-import {AmbientBackdrop, MediaBackdrop} from '../backdrop';
+import {AmbientBackdrop, MediaBackdrop, Snow} from '../backdrop';
 import {avatar, CheckBox, Progress, textBox, Toggle, tooltip} from '../controls';
 import {
     shell,
@@ -51,6 +51,21 @@ const RUNTIME_MESSAGES = new Map < string, {
     ],
 ]);
 const RUNTIME_OTHER_MESSAGE = 'Windows is missing a file the game needs.';
+
+export interface RecentMatch {
+    map: string;
+    outcome: string;
+    playlist: string;
+    kills: number;
+    deaths: number;
+    ratingBefore: number|null;
+    ratingAfter: number|null;
+    rolledBack: boolean;
+    endedAt: string;
+}
+export interface HomeExtras {
+    matches: RecentMatch[]|null;
+}
 
 export interface Profile {
     id: string;
@@ -192,6 +207,7 @@ export interface HomeView extends View {
     previewSeasonFullGear(): void;
     previewLeaderboard(ladder: Ladder|null): void;
     previewSkeletons(): void;
+    previewExtras(extras: HomeExtras): void;
     previewMotd(motd: Motd): void;
     previewBlockedOpen(): void;
     ready: Promise<void>;
@@ -206,6 +222,7 @@ const colors = {
 
 export function homeView(openSettingsFirst: boolean): HomeView {
     const media = new MediaBackdrop(18);
+    const snow = new Snow();
     const ambient = new AmbientBackdrop(media);
     let snapshot: Snapshot|null = null;
     let profileShown: string|null = null;
@@ -298,12 +315,13 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     tooltip(motdClose, 'Hide');
     tooltip(motdText, () => motd?.text ?? null);
     const motdBar = h('div.glass.motd.hidden', motdIcon, motdText, motdLink, motdClose);
-    const featured = h('div.featured', h('div.shadow'), h('div.clip', media.el), h('div.fade-x'), h('div.fade-y'),
-                       h('div.edge-line'), featureMark, h('div.online', icon(''), featureOnline, featureFaces),
-                       h('div.hero', heroTitle, heroTagline,
-                         h('div.play-row', h('div.play-group', playButton, gearButton, pbUninstall),
-                           h('div.launch-info', launchTitle, launchProgress.el, launchDetail, outbreakLine))),
-                       servers);
+    const featured =
+        h('div.featured', h('div.shadow'), h('div.clip', media.el, snow.el), h('div.fade-x'), h('div.fade-y'),
+          h('div.edge-line'), featureMark, h('div.online', icon(''), featureOnline, featureFaces),
+          h('div.hero', heroTitle, heroTagline,
+            h('div.play-row', h('div.play-group', playButton, gearButton, pbUninstall),
+              h('div.launch-info', launchTitle, launchProgress.el, launchDetail, outbreakLine))),
+          servers);
 
     const seasonTitle = h('div.title', 'Your season');
     const seasonChipText = h('span');
@@ -315,6 +333,19 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         return {card : h('div.glass.stat', h('div.eyebrow', tracked(label)), value, sub), value, sub};
     };
     const rank = stat('RANK'), rating = stat('RATING'), record = stat('RECORD'), level = stat('LEVEL');
+    const seasonFace = h('div.season-face');
+    const recentChev = icon('\uE70D', 'chev');
+    const recentButton = h('button.link.recent-button.hidden', {type : 'button'}, h('span', 'Recent matches'),
+                           recentChev) as HTMLButtonElement;
+    let recentOpen = false;
+    const recentList = h('div.glass.recent.hidden');
+    recentButton.onclick = () => {
+        recentOpen = !recentOpen;
+        recentButton.classList.toggle('open', recentOpen);
+        show(recentList, recentOpen && recentList.childElementCount > 0);
+        generalPage.classList.toggle('no-bar', !recentOpen);
+        if (!recentOpen) generalPage.scrollTop = 0;
+    };
     rank.value.classList.add('nowrap');
     const rankIconHost = h('div.rank-icon');
     rank.card.classList.add('rank-card');
@@ -334,9 +365,10 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         }
     };
     new ResizeObserver(fitRank).observe(rank.card);
-    const generalPage = h('div.page.scroll', motdBar, featured,
-                          h('div.season-head', seasonTitle, seasonChip, h('div.spacer'), leaderboardLink),
-                          h('div.stats', rank.card, rating.card, record.card, level.card));
+    const generalPage =
+        h('div.page.scroll.no-bar', motdBar, featured,
+          h('div.season-head', seasonFace, seasonTitle, seasonChip, h('div.spacer'), recentButton, leaderboardLink),
+          h('div.stats', rank.card, rating.card, record.card, level.card), recentList);
     const newsList = h('div');
     const newsPage = h('div.page.scroll.hidden', newsList);
 
@@ -929,6 +961,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         const id = account.playerId;
         profileShown = id;
         seasonTitle.textContent = account.displayName + "'s season";
+        seasonFace.replaceChildren(avatar(30, account.displayName, account.avatarUrl));
         show(seasonChip, false);
         statSkeleton(true);
         if (!account.canSignInSilently) {
@@ -943,6 +976,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             if (profileShown === id) loadServers();
             if (profileShown === id) void askVote(id);
             if (profileShown === id) void loadLadderRow(id, profile.displayName);
+            if (profileShown === id) void loadExtras(id);
         } catch (e) {
             if (profileShown === id) statSkeleton(false);
             if (kindOf(e) === 'loginRequired') {
@@ -1008,6 +1042,52 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                                      : `${Math.round(100 * row.wins / (row.wins + row.losses))}% win rate`;
     }
 
+    async function loadExtras(id: string) {
+        try {
+            const extras = await rpc<HomeExtras>('home.extras', {id});
+            if (profileShown === id) showExtras(extras);
+        } catch {
+        }
+    }
+
+    const MAP_NAMES: Record<string, string> =
+        {themepark : 'Theme Park', kafe : 'Kafe', hereford : 'Hereford Base', plane : 'Presidential Plane'};
+    const mapName = (map: string) =>
+        MAP_NAMES[map.toLowerCase()] ??
+        (map.replace(/[_-]+/g, ' ').trim().replace(/\b\w/g, c => c.toUpperCase()) || 'Match');
+    const modeName = (playlist: string) => playlist === 'Ranked'     ? 'Ranked'
+                                           : playlist === 'Unranked' ? 'Unranked'
+                                                                     : 'Quick Play';
+
+    function recentRow(m: RecentMatch) {
+        const win = m.outcome === 'Win', loss = m.outcome === 'Loss';
+        const mark = h('div.result' + (win    ? '.win'
+                                       : loss ? '.loss'
+                                              : ''),
+                       win                    ? 'W'
+                       : loss                 ? 'L'
+                       : m.outcome === 'Draw' ? 'D'
+                                              : '-');
+        const delta = m.ratingBefore != null && m.ratingAfter != null && !m.rolledBack
+                          ? Math.round(m.ratingAfter - m.ratingBefore)
+                          : null;
+        const change = h('div.delta' + (delta == null ? ''
+                                        : delta >= 0  ? '.up'
+                                                      : '.down'),
+                         m.rolledBack    ? 'Rolled back'
+                         : delta == null ? ''
+                                         : (delta >= 0 ? '+' : '−') + Math.abs(delta));
+        return h('div.recent-row', mark, h('div.recent-map.nowrap', mapName(m.map)),
+                 h('div.recent-mode', modeName(m.playlist)), h('div.recent-kd', `${m.kills}-${m.deaths}`), change);
+    }
+
+    function showExtras(x: HomeExtras) {
+        const matches = (x.matches ?? []).slice(0, 3);
+        show(recentButton, matches.length > 0);
+        recentList.replaceChildren(...matches.map(recentRow));
+        show(recentList, recentOpen && matches.length > 0);
+    }
+
     async function askVote(id: string) {
         try {
             const poll = await rpc<{id : string; title : string; question : string | null}|null>('polls.pending', {id});
@@ -1021,6 +1101,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
 
     function showProfile(profile: Profile) {
         seasonTitle.textContent = profile.displayName + "'s season";
+        seasonFace.replaceChildren(avatar(30, profile.displayName, profile.avatarUrl));
         level.card.querySelectorAll(':scope > .skel-stack').forEach(x => x.remove());
         show(level.value, true);
         show(level.sub, true);
@@ -2092,6 +2173,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             await refreshAccounts();
             openMenu();
         },
+        previewExtras(extras) { showExtras(extras); },
         previewOutbreakSteam() { steamDialog.previewSteam(); },
         previewGear(hover) { gearButton.classList.toggle('hover', hover); },
         previewGearMenu() { openGear(); },

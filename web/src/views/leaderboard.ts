@@ -47,8 +47,11 @@ export function rankOf(row: {rank: string; rating : number; wins : number; losse
 export function rankBadge(rank: string, size: number, place = 0): HTMLElement {
     const known = SL_LADDER.find(([ name ]) => name.toLowerCase() === rank.trim().toLowerCase());
     const box = h('div.rank-badge.skel', {style : {width : size + 'px', height : size + 'px'}});
+    const champ = place > 0 && known?.[0] === 'Champions';
     const img = h('img', {
-                    src : known ? `ranks/${known[0].toLowerCase().replace(/ /g, '-')}.png` : 'ranks/unranked.png',
+                    src : champ   ? 'ranks/champions-place.png'
+                          : known ? `ranks/${known[0].toLowerCase().replace(/ /g, '-')}.png`
+                                  : 'ranks/unranked.png',
                     alt : '',
                     draggable : false
                 }) as HTMLImageElement;
@@ -58,7 +61,7 @@ export function rankBadge(rank: string, size: number, place = 0): HTMLElement {
         img.remove();
     };
     box.append(img);
-    if (place > 0 && known?.[0] === 'Champions')
+    if (champ)
         box.append(h(
             'span.rank-place',
             {style : {fontSize : Math.max(7, Math.round(size * (place > 99  ? 0.13

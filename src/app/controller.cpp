@@ -1118,6 +1118,17 @@ void Controller::Register() {
         return PlayShadowLegacy(id, cancel);
     });
 
+    s.On("home.extras", [this](const Json& p, const CancelToken& cancel) -> Json {
+        Json out = {{"matches", nullptr}};
+        auto id = GetGuid(p, "id");
+        if (mode_ == StartMode::Preview || !id) return out;
+        try {
+            out["matches"] = api_->RecentMatches(*id, cancel);
+        } catch (const Error& e) {
+            if (e.kind == ErrorKind::Canceled) throw;
+        }
+        return out;
+    });
     s.On("leaderboard.top", [this](const Json& p, const CancelToken& cancel) -> Json {
         if (mode_ == StartMode::Preview) {
             Json sample;
@@ -2677,6 +2688,7 @@ void Controller::PreviewNext() {
                                                "2b-login-steam",
                                                "3-login-known",
                                                "4-home",
+                                               "4h-home",
                                                "5-home-menu",
                                                "7-update-available",
                                                "6-settings",

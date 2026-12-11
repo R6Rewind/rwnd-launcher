@@ -75,6 +75,25 @@ function sample(home: ReturnType<typeof homeView>) {
                     {map : 'Bank', playlist : 'Casual', round : 2, totalRounds : 6, score : 0, kills : 1, deaths : 2})
             ]
         });
+    const m = (map: string, outcome: string, playlist: string, kills: number, deaths: number, change: number|null,
+               rolledBack = false) => ({
+        map,
+        outcome,
+        playlist,
+        kills,
+        deaths,
+        ratingBefore : change == null ? null : 3000,
+        ratingAfter : change == null ? null : 3000 + change,
+        rolledBack,
+        endedAt : ''
+    });
+    home.previewExtras({
+        matches : [
+            m('clubhouse', 'Win', 'Ranked', 11, 6, 27), m('villa', 'Loss', 'Ranked', 9, 8, -19),
+            m('oregon', 'Win', 'Casual', 14, 5, null), m('kafe', 'Loss', 'Ranked', 6, 9, null, true),
+            m('border', 'Win', 'Ranked', 8, 4, 24)
+        ]
+    });
 }
 
 const OUTBREAK_SAMPLE = {
@@ -712,6 +731,12 @@ async function render(screen: string) {
             shell.show(home);
             await sleep(400);
             sample(home);
+            if (screen === '4h-home') {
+                document.querySelector<HTMLElement>('.recent-button')?.click();
+                await sleep(300);
+                document.querySelectorAll<HTMLElement>('.page.scroll').forEach(p => { p.scrollTop = p.scrollHeight; });
+                await sleep(200);
+            }
             break;
         }
         case '9-messages':

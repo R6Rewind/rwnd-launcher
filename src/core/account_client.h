@@ -90,6 +90,7 @@ public:
     static Json ServerChoice(const Json& body);
     std::optional<Json> Seasons(const LoginSession& session, const CancelToken& cancel);
     Json Leaderboard(const std::string& search, const CancelToken& cancel);
+    Json RecentMatches(const Guid& playerId, const CancelToken& cancel);
     std::string ShadowLegacyApiBase() const;
     static Json Motd(HttpHandler& http, const std::string& websiteUrl, const CancelToken& cancel);
     std::string SubmitCrashReport(const LoginSession& session, std::string bytes, const CancelToken& cancel);

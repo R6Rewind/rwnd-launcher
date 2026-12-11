@@ -122,6 +122,7 @@ input { font: inherit; outline: none; }
 .scroll::-webkit-scrollbar-track { background: transparent; }
 .scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 3px; }
 .scroll::-webkit-scrollbar-button { display: none; height: 0; }
+.scroll.no-bar::-webkit-scrollbar { display: none; }
 
 .tooltip { position: fixed; z-index: 1000; pointer-events: none; background: var(--raised2); border: 1px solid var(--line-strong); border-radius: 4px; padding: 5px 8px;
            font-weight: 500; font-size: 14px; color: var(--text); white-space: nowrap; }
@@ -322,6 +323,25 @@ input { font: inherit; outline: none; }
 .stat .eyebrow { font-size: 12px; }
 .stat .title { font-size: 25px; line-height: 30px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat .body { font-size: 13px; }
+.season-face { margin-right: 10px; display: flex; }
+.season-face:empty { display: none; }
+.featured canvas.snow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.recent-button { margin-right: 22px; }
+.recent-button .chev { transition: transform 0.15s; }
+.recent-button.open .chev { transform: rotate(180deg); }
+.recent { border-radius: 14px; padding: 6px 0; margin-top: 12px; }
+.recent-row { display: grid; grid-template-columns: 34px 1fr 110px 70px 96px; align-items: center; height: 40px; padding: 0 18px; font-size: 15px; }
+.recent-row + .recent-row { border-top: 1px solid var(--glass-edge); }
+.recent-row .result { width: 24px; height: 24px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 700;
+                      font-size: 13px; background: rgba(255, 255, 255, 0.102); color: var(--muted); }
+.recent-row .result.win { background: rgba(111, 207, 122, 0.18); color: var(--good); }
+.recent-row .result.loss { background: rgba(224, 90, 79, 0.18); color: var(--bad); }
+.recent-row .recent-map { font-weight: 700; min-width: 0; }
+.recent-row .recent-mode { color: var(--muted); font-size: 14px; }
+.recent-row .recent-kd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.recent-row .delta { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 14px; }
+.recent-row .delta.up { color: var(--good); }
+.recent-row .delta.down { color: var(--bad); }
 
 .news-card { border-radius: 16px; padding: 20px 24px; margin-bottom: 12px; }
 .news-card .meta { display: flex; align-items: flex-start; }
@@ -562,7 +582,7 @@ input { font: inherit; outline: none; }
 .rank-badge img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .rank-badge:not(.skel) { background: none; }
 .rank-badge .rank-place { position: absolute; left: 35%; width: 30%; top: 37%; height: 25%; display: flex; align-items: center; justify-content: center;
-    background: #000; color: #fff; font-weight: 700; line-height: 1; letter-spacing: 0; font-variant-numeric: tabular-nums; pointer-events: none; }
+    color: #fff; font-weight: 700; line-height: 1; letter-spacing: 0; font-variant-numeric: tabular-nums; pointer-events: none; }
 
 .lb-head { display: flex; align-items: center; margin: 2px 2px 14px; }
 .lb-head .title { font-size: 21px; }
