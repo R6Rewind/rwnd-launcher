@@ -209,8 +209,10 @@ fs::path InstanceFolders::Prepare(const fs::path& source, const fs::path& instan
         fs::path marker = destination / L"instance-source.json";
         bool same = false;
         if (FileExists(marker)) {
-            Json recorded = ParseJson(ReadAllText(marker));
-            same = recorded.is_string() && recorded.get<std::string>() == Narrow(plan.source.wstring());
+            std::optional<Json> recorded = ReadJsonRecord(marker);
+            if (!recorded) WriteAllTextReplace(marker, ToJson(Json(Narrow(plan.source.wstring()))));
+            same =
+                !recorded || (recorded->is_string() && recorded->get<std::string>() == Narrow(plan.source.wstring()));
         }
         if (!same)
             Throw(ErrorKind::InvalidData,

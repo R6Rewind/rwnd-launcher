@@ -167,6 +167,7 @@ Bytes ReadAllBytes(const fs::path& path);
 std::string ReadAllText(const fs::path& path);
 void WriteAllBytes(const fs::path& path, std::span<const uint8_t> data);
 void WriteAllText(const fs::path& path, std::string_view text);
+void WriteAllTextReplace(const fs::path& path, std::string_view text);
 bool FileExists(const fs::path& path);
 bool DirExists(const fs::path& path);
 bool PathExists(const fs::path& path);

@@ -618,6 +618,12 @@ void WriteAllText(const fs::path& path, std::string_view text) {
     WriteAllBytes(path, std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
 }
 
+void WriteAllTextReplace(const fs::path& path, std::string_view text) {
+    fs::path temporary = path.wstring() + L".rwnd-tmp";
+    WriteAllText(temporary, text);
+    MoveReplace(temporary, path);
+}
+
 bool FileExists(const fs::path& path) {
     DWORD a = GetFileAttributesW(LongPath(path).c_str());
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);

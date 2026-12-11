@@ -13,6 +13,17 @@ Json ParseJson(std::string_view text) {
     }
 }
 
+std::optional<Json> ReadJsonRecord(const fs::path& path) {
+    std::string text = ReadAllText(path);
+    if (Trim(text).empty()) return std::nullopt;
+    try {
+        return ParseJson(text);
+    } catch (const Error& e) {
+        if (e.kind == ErrorKind::InvalidData) return std::nullopt;
+        throw;
+    }
+}
+
 Json ParseJson(std::span<const uint8_t> bytes) {
     return ParseJson(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 }

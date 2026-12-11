@@ -13,6 +13,7 @@ using Json = nlohmann::ordered_json;
 
 Json ParseJson(std::string_view text);
 Json ParseJson(std::span<const uint8_t> bytes);
+std::optional<Json> ReadJsonRecord(const fs::path& path);
 
 const Json* Field(const Json& object, std::string_view name);
 std::optional<std::string> GetString(const Json& object, std::string_view name);
