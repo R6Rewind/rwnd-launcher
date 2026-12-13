@@ -332,7 +332,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         const value = h('div.title', '-'), sub = h('div.body');
         return {card : h('div.glass.stat', h('div.eyebrow', tracked(label)), value, sub), value, sub};
     };
-    const rank = stat('RANK'), rating = stat('RATING'), record = stat('RECORD'), level = stat('LEVEL');
+    const rank = stat('RANK'), rating = stat('RATING'), record = stat('RECORD'), kd = stat('K/D'),
+          level = stat('LEVEL');
     const seasonFace = h('div.season-face');
     const recentChev = icon('\uE70D', 'chev');
     const recentButton = h('button.link.recent-button.hidden', {type : 'button'}, h('span', 'Recent matches'),
@@ -362,13 +363,14 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         if (rank.card.isConnected) {
             fitText(rank.value, 11);
             fitText(rank.sub, 9);
+            for (const s of [rating, record, kd, level]) fitText(s.sub, 10);
         }
     };
     new ResizeObserver(fitRank).observe(rank.card);
     const generalPage =
         h('div.page.scroll.no-bar', motdBar, featured,
           h('div.season-head', seasonFace, seasonTitle, seasonChip, h('div.spacer'), recentButton, leaderboardLink),
-          h('div.stats', rank.card, rating.card, record.card, level.card), recentList);
+          h('div.stats', rank.card, rating.card, record.card, kd.card, level.card), recentList);
     const newsList = h('div');
     const newsPage = h('div.page.scroll.hidden', newsList);
 
@@ -991,7 +993,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     }
 
     function statSkeleton(on: boolean) {
-        for (const s of [rank, rating, record, level]) {
+        for (const s of [rank, rating, record, kd, level]) {
             s.card.querySelectorAll(':scope > .skel-stack').forEach(x => x.remove());
             show(s.value, !on);
             show(s.sub, !on);
@@ -1027,19 +1029,25 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             rating.sub.textContent = '';
             record.value.textContent = '0-0';
             record.sub.textContent = 'No matches yet';
+            kd.value.textContent = '-';
+            kd.sub.textContent = '';
             return;
         }
         const name = rankOf(row, ladder!.ladder, ladder!.season);
         rankIconHost.replaceChildren(rankBadge(name, 56, place));
         rank.value.textContent = name;
         rank.sub.textContent = place > 0 ? 'Champion #' + place : '#' + row.position + ' on the ladder';
-        fitRank();
         rating.value.textContent = ratingText(row.rating);
         rating.sub.textContent = 'Ranked';
         record.value.textContent = `${row.wins}-${row.losses}`;
         record.sub.textContent = row.wins + row.losses === 0
                                      ? 'No matches yet'
                                      : `${Math.round(100 * row.wins / (row.wins + row.losses))}% win rate`;
+        const kills = row.kills ?? null, deaths = row.deaths ?? null;
+        const known = kills != null && deaths != null && kills + deaths > 0;
+        kd.value.textContent = known ? (kills! / Math.max(1, deaths!)).toFixed(2) : '-';
+        kd.sub.textContent = known ? `${Math.round(kills!).toLocaleString('en-US')} kills` : '';
+        fitRank();
     }
 
     async function loadExtras(id: string) {
@@ -1107,6 +1115,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         show(level.sub, true);
         level.value.textContent = profile.progression ? String(profile.progression.level) : '-';
         level.sub.textContent = profile.wallet ? `${profile.wallet.renown.toLocaleString('en-US')} Renown` : '';
+        fitRank();
     }
 
     let motd: Motd|null = null;
@@ -2158,8 +2167,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                 wins : r.wins,
                 losses : r.losses,
                 rank : r.rank,
-                kills : null,
-                deaths : null
+                kills : 412,
+                deaths : 298
             },
                           {season : 'SL1', ladder : 'shadowlegacy', items : []});
             void loadLadderRow(profile.id, profile.displayName);

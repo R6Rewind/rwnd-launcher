@@ -1208,6 +1208,9 @@ void Controller::Register() {
             if (profile.id != id)
                 Throw(ErrorKind::InvalidData, "The account profile does not match the selected account.");
             shell_->Emit("play.profile", profile.ToJson());
+            auto devices = profile.deviceIdentity
+                               ? device_identity::Begin(device_identity::ParseExtra(profile.deviceKinds))
+                               : nullptr;
             play_content::LiveAnswer outbreakAnswer = OutbreakAnswer(login, cancel);
             bool outbreakOn = outbreakAnswer.on;
             bool outbreakPending = false;
@@ -1325,7 +1328,7 @@ void Controller::Register() {
                 }
             }
             step("Starting Parabellum", "Waiting for the game to connect to RWND...");
-            LaunchTicket ticket = api_->Ticket(login, cancel);
+            LaunchTicket ticket = api_->Ticket(login, cancel, device_identity::Finish(devices, 5000));
             StartedGame game;
             try {
                 game = game_launcher::Start(root, profile, ticket.ticket, api_->ApiBaseUrl(), port, cancel, arguments,
@@ -2196,6 +2199,8 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
         PlayerProfile profile = api_->Me(login, cancel);
         if (profile.id != id) Throw(ErrorKind::InvalidData, "The account profile does not match the selected account.");
         shell_->Emit("play.profile", profile.ToJson());
+        auto devices =
+            profile.deviceIdentity ? device_identity::Begin(device_identity::ParseExtra(profile.deviceKinds)) : nullptr;
         AccountManager* manager = accounts_.get();
         PatchFiles::Configure(api_->ApiBaseUrl(),
                               [manager, id](const CancelToken& c) { return manager->Session(id, c).token; });
@@ -2298,7 +2303,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             }
         }
         step("Starting Shadow Legacy", "Waiting for the game to connect to RWND...");
-        LaunchTicket ticket = api_->Ticket(login, sl_play::Season, cancel);
+        LaunchTicket ticket = api_->Ticket(login, sl_play::Season, cancel, device_identity::Finish(devices, 5000));
         StartedGame game;
         try {
             std::vector<std::pair<std::wstring, std::wstring>> environment = {

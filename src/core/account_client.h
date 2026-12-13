@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/chat_client.h"
+#include "core/device_identity.h"
 #include "core/http.h"
 #include "core/json.h"
 
@@ -41,6 +42,8 @@ struct PlayerProfile {
     } rating;
     std::optional<int64_t> level, experience;
     std::optional<int64_t> renown, credits;
+    bool deviceIdentity = false;
+    std::vector<std::string> deviceKinds;
     static PlayerProfile FromJson(const Json& json);
     Json ToJson() const;
 };

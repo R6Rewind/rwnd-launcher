@@ -318,11 +318,11 @@ input { font: inherit; outline: none; }
 .season-head .chip { background: rgba(255, 255, 255, 0.122); margin-left: 10px; }
 .season-head .chip span { font-weight: 700; font-size: 13px; color: var(--muted); }
 .season-head .spacer { flex: 1; }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-right: -12px; }
+.stats { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); margin-right: -12px; }
 .stat { border-radius: 14px; padding: 16px 18px; margin-right: 12px; min-width: 0; }
 .stat .eyebrow { font-size: 12px; }
 .stat .title { font-size: 25px; line-height: 30px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stat .body { font-size: 13px; }
+.stat .body { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .season-face { margin-right: 10px; display: flex; }
 .season-face:empty { display: none; }
 .featured canvas.snow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

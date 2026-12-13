@@ -12,6 +12,12 @@ While the game runs, the RWND anti-cheat checks the game for cheats. RWND's serv
 - Counts of simulated input
 - Basic details of programs that open the game or draw over it
 
+## Hardware identifiers
+
+When RWND's servers ask for it, the launcher reads hardware identifiers of your PC at Play, and the anti-cheat in the game reads them too. Each one is hashed with SHA-256 on your PC, so RWND receives the hash and never the identifier itself. The hashes go to RWND with the request that starts the game.
+
+`src/core/device_identity.cpp` holds the hashing and `src/app/controller.cpp` shows where the launcher starts the read. Which identifiers are read is not shown here, so cheat makers cannot target them.
+
 ## How it is used
 
 This data is used only to detect cheating and enforce bans. Only RWND staff can see it. It may be kept longer than other data so that bans keep working.

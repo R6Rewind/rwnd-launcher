@@ -66,6 +66,16 @@ PlayerProfile PlayerProfile::FromJson(const Json& j) {
         p.renown = GetInt(*w, "renown").value_or(0);
         p.credits = GetInt(*w, "credits").value_or(0);
     }
+    if (const Json* d = Field(j, "deviceIdentity"); d && d->is_boolean()) p.deviceIdentity = d->get<bool>();
+    if (const Json* k = Field(j, "deviceKinds"); k && k->is_array())
+        for (auto& name : *k) {
+            if (!name.is_string() || p.deviceKinds.size() >= 16) continue;
+            const std::string text = name.get<std::string>();
+            if (text.empty() || text.size() > 32) continue;
+            if (std::all_of(text.begin(), text.end(),
+                            [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; }))
+                p.deviceKinds.push_back(text);
+        }
     return p;
 }
 
