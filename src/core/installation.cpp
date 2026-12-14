@@ -266,7 +266,7 @@ void CreateShortcut(const fs::path& link, const fs::path& target) {
     shell->SetPath(target.c_str());
     shell->SetWorkingDirectory(target.parent_path().c_str());
     shell->SetIconLocation(target.c_str(), 0);
-    shell->SetDescription(L"Play Parabellum on RWND");
+    shell->SetDescription(L"Play on RWND");
     ComPtr<IPersistFile> file;
     shell.As(&file);
     if (!file || FAILED(file->Save(link.c_str(), TRUE)))
@@ -276,6 +276,23 @@ void CreateShortcut(const fs::path& link, const fs::path& target) {
 std::vector<fs::path> Installation::Shortcuts() {
     return {KnownFolder(&FOLDERID_Programs) / (std::wstring(ProductName) + L".lnk"),
             KnownFolder(&FOLDERID_Desktop) / (std::wstring(ProductName) + L".lnk")};
+}
+
+static std::vector<fs::path> LegacyShortcuts() {
+    return {KnownFolder(&FOLDERID_Programs) / (std::wstring(Installation::LegacyProductName) + L".lnk"),
+            KnownFolder(&FOLDERID_Desktop) / (std::wstring(Installation::LegacyProductName) + L".lnk")};
+}
+
+static void RenameLegacyShortcuts(const std::vector<fs::path>& now, const fs::path& exe) {
+    auto old = LegacyShortcuts();
+    for (size_t i = 0; i < old.size(); i++) {
+        if (!FileExists(old[i])) continue;
+        try {
+            CreateShortcut(now[i], exe);
+            DeleteFileIfExists(old[i]);
+        } catch (const Error&) {
+        }
+    }
 }
 
 static uint64_t DirectoryBytes(const fs::path& directory) {
@@ -291,7 +308,7 @@ void Installation::Register(const fs::path& directory, const fs::path& exe) {
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, UninstallKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
         ERROR_SUCCESS)
-        Throw(ErrorKind::UnauthorizedAccess, "Windows did not allow registering RWND Parabellum.");
+        Throw(ErrorKind::UnauthorizedAccess, "Windows did not allow registering RWND.");
     auto setString = [&](const wchar_t* name, const std::wstring& value) {
         RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
                        static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
@@ -390,7 +407,7 @@ fs::path Installation::Install(const std::wstring& chosen, bool desktopShortcut,
                 DeleteFileIfExists(temporary);
             } catch (...) {
             }
-            Throw(ErrorKind::IO, "RWND Parabellum is running from that folder. Close it and try again.");
+            Throw(ErrorKind::IO, "RWND is running from that folder. Close it and try again.");
         }
     }
     try {
@@ -410,6 +427,10 @@ fs::path Installation::Install(const std::wstring& chosen, bool desktopShortcut,
     auto links = Shortcuts();
     if (startMenuShortcut) CreateShortcut(links[0], target);
     if (desktopShortcut) CreateShortcut(links[1], target);
+    for (auto& link : LegacyShortcuts()) try {
+            DeleteFileIfExists(link);
+        } catch (const Error&) {
+        }
     Register(directory, target);
     return target;
 }
@@ -452,10 +473,11 @@ bool Installation::RefreshInstalled(bool tray) {
                     CreateShortcut(link, InstalledExe());
                 } catch (const Error&) {
                 }
+        RenameLegacyShortcuts(Shortcuts(), InstalledExe());
         SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, InstalledExe().c_str(), nullptr);
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     }
-    if (RegString(HKEY_CURRENT_USER, RunKey, ProductName)) try {
+    if (RegString(HKEY_CURRENT_USER, RunKey, LegacyProductName)) try {
             SetStartsWithWindows(true);
         } catch (const Error&) {
         }
@@ -552,9 +574,12 @@ bool Installation::MigrateExeName(const fs::path& directory, bool tray) {
 
 void Installation::Uninstall() {
     fs::path directory = ExeDirectory();
-    if (!FileExists(directory / MarkerName))
-        Throw(ErrorKind::InvalidOperation, "This copy of RWND Parabellum is not installed.");
+    if (!FileExists(directory / MarkerName)) Throw(ErrorKind::InvalidOperation, "This copy of RWND is not installed.");
     for (auto& link : Shortcuts()) DeleteFileIfExists(link);
+    for (auto& link : LegacyShortcuts()) try {
+            DeleteFileIfExists(link);
+        } catch (const Error&) {
+        }
     RegDeleteTreeW(HKEY_CURRENT_USER, UninstallKey);
     RegDeleteKeyW(HKEY_CURRENT_USER, UninstallKey);
     SetStartsWithWindows(false);
@@ -643,7 +668,7 @@ void Installation::SetStartsWithWindows(bool value) {
     HKEY run;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, RunKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &run, nullptr) ==
         ERROR_SUCCESS) {
-        RegDeleteValueW(run, ProductName);
+        RegDeleteValueW(run, LegacyProductName);
         RegCloseKey(run);
     }
     fs::path schtasks = process::SystemTool(L"schtasks.exe");

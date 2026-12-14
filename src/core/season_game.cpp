@@ -19,6 +19,10 @@ const game_files::Entry ShadowLegacyFiles[] = {
 #include "core/season_shadowlegacy_files.inc"
 };
 
+const game_files::Entry WhiteNoiseFiles[] = {
+#include "core/season_whitenoise_files.inc"
+};
+
 std::wstring FileName(std::wstring_view relativePath) {
     std::wstring path = ToLowerW(relativePath);
     size_t slash = path.find_last_of(L"\\/");
@@ -62,8 +66,23 @@ const Target& ShadowLegacy() {
     return target;
 }
 
+const Target& WhiteNoise() {
+    static const Target target{
+        "whitenoise",
+        "White Noise",
+        L"WhiteNoise",
+        359550,
+        {{377238, 8626573768000118855ull}, {377237, 2394373235773179546ull}, {359551, 2234327846530762420ull}},
+        52'399'975'817,
+        "16a0b14a314f85791badb2db056c462dbbfaf060008d0c33b6e198c7039108e5",
+        std::span<const game_files::Entry>(WhiteNoiseFiles)};
+    return target;
+}
+
 const Target* Find(const std::string& id) {
-    return id == ShadowLegacy().id ? &ShadowLegacy() : nullptr;
+    if (id == ShadowLegacy().id) return &ShadowLegacy();
+    if (id == WhiteNoise().id) return &WhiteNoise();
+    return nullptr;
 }
 
 bool LeftOut(std::wstring_view relativePath, first_run::Size size) {
@@ -73,6 +92,7 @@ bool LeftOut(std::wstring_view relativePath, first_run::Size size) {
 }
 
 int64_t Bytes(const Target& target, first_run::Size size) {
+    if (target.files.empty()) return target.steamBytes;
     int64_t total = 0;
     for (auto& e : target.files)
         if (!season_game::LeftOut(e.path, size)) total += static_cast<int64_t>(e.size);
@@ -123,7 +143,7 @@ BuildCheck Check(const Target& target, const std::wstring& folder, const CancelT
     unfinished.unfinished = true;
     if (!FileExists(exe)) return unfinished;
     try {
-        if (Sha256File(exe, &cancel) != target.exeSha256) {
+        if (target.exeSha256 && Sha256File(exe, &cancel) != target.exeSha256) {
             if (DirExists(root / L".DepotDownloader")) return unfinished;
             return Fail("Wrong Siege version", "This RainbowSix.exe isn't the " + name + " build.", "other");
         }

@@ -84,6 +84,7 @@ private:
     std::vector<std::unique_ptr<CredentialStore>> retiredStores_;
     std::vector<std::unique_ptr<AccountClient>> retiredApis_;
     fs::path Instances() const;
+    fs::path CopiesFolder();
 
     std::mutex crashMutex_;
     std::map<Guid, crash_reports::Pending> unsavedCrashReports_;
@@ -104,6 +105,7 @@ private:
     Json previewOutbreak_;
     std::atomic<bool> previewSteam_{false};
     Json previewServers_;
+    bool previewEarlySeasons_ = false;
     Json previewSeasons_;
     Json previewLeaderboard_;
     Json previewMotd_;

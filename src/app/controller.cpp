@@ -144,6 +144,10 @@ std::string DriveText(const fs::path& root) {
     return d;
 }
 
+bool EarlySeasons() {
+    return !Installation::IsReleaseBuild();
+}
+
 const season_game::Target* SeasonTarget(const Json& p) {
     auto id = Str(p, "season");
     return id && *id != seasons::Current ? season_game::Find(*id) : nullptr;
@@ -269,6 +273,14 @@ void Controller::StopChat() {
 
 fs::path Controller::Instances() const {
     return fs::path(InstanceFolders::StorageDirectory()) / L"Instances";
+}
+
+fs::path Controller::CopiesFolder() {
+    {
+        std::lock_guard lock(seasonRootMutex_);
+        if (!seasonRoot_.empty()) return seasonRoot_;
+    }
+    return Instances();
 }
 
 void Controller::UpdateSeasonRoot(const Preferences& prefs) {
@@ -593,9 +605,10 @@ Json Controller::Snapshot() {
               {"windowMode", prefs_.windowMode ? Json(*prefs_.windowMode) : Json(nullptr)},
               {"resolution", prefs_.resolution ? Json(*prefs_.resolution) : Json(nullptr)},
               {"overlayKey", prefs_.overlayKey.value_or(overlay_key::Default)}}},
-            {"instances", Narrow(Instances().wstring())},
+            {"instances", Narrow(CopiesFolder().wstring())},
             {"outbreak", OutbreakJson()},
             {"seasonGames", SeasonGamesJson()},
+            {"earlySeasons", mode_ == StartMode::Preview ? previewEarlySeasons_ : EarlySeasons()},
             {"nowTicks", UtcNowTicks()}};
 }
 
@@ -837,7 +850,7 @@ void Controller::Register() {
             process::Start(process::SystemTool(L"..\\explorer.exe"), {game.wstring()}, {});
             return nullptr;
         }
-        fs::path folder = which == "instances" ? Instances() : ExeDirectory();
+        fs::path folder = which == "instances" ? CopiesFolder() : ExeDirectory();
         CreateDirectories(folder);
         process::Start(process::SystemTool(L"..\\explorer.exe"), {folder.wstring()}, {});
         return nullptr;
@@ -1966,6 +1979,7 @@ void Controller::Register() {
         const Json* sample = Field(p, "outbreak");
         previewOutbreak_ = sample && sample->is_object() ? *sample : Json(nullptr);
         previewSteam_ = Bool(p, "steam");
+        previewEarlySeasons_ = Bool(p, "earlySeasons");
         if (auto size = Str(p, "downloadSize")) {
             std::lock_guard lock(sessionMutex_);
             prefs_.downloadSize = *size;
@@ -2440,6 +2454,9 @@ Json Controller::SeasonGamesJson() {
 Json Controller::SeasonCall(const std::string& method, const season_game::Target& t, const Json& p,
                             const CancelToken& cancel) {
     const std::string id = t.id;
+    if (id == season_game::WhiteNoise().id && !EarlySeasons() &&
+        (method == "steam.download" || method == "gameFiles.setSize"))
+        Throw(ErrorKind::InvalidOperation, "Not open yet.");
     auto saved = [this, &id] {
         Preferences prefs = Prefs();
         return prefs.seasons[id];
@@ -2762,6 +2779,8 @@ void Controller::PreviewNext() {
                                                "s7-blocked",
                                                "s8-motd",
                                                "s9-play-hover",
+                                               "w1-whitenoise-player",
+                                               "w2-whitenoise-owner",
                                                "u0-settings-uninstall-row",
                                                "u1-uninstall-pick",
                                                "u2-uninstall-confirm",

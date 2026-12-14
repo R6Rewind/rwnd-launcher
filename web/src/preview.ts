@@ -578,6 +578,19 @@ async function renderFirstRun(screen: string): Promise<boolean> {
         document.querySelector('.play')?.classList.add('hover');
         return true;
     }
+    case 'w1-whitenoise-player': {
+        shell.busy = false;
+        await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
+                       {seasonSettings : SL_GAME, leaderboard : SAMPLE_LADDER});
+        return true;
+    }
+    case 'w2-whitenoise-owner': {
+        shell.busy = false;
+        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
+                                    {seasonSettings : SL_GAME, leaderboard : SAMPLE_LADDER, earlySeasons : true});
+        home.previewSeason('whitenoise');
+        return true;
+    }
     case 's8-motd': {
         shell.busy = false;
         const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,

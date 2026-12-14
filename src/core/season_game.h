@@ -26,6 +26,7 @@ struct Target {
 
 const Target* Find(const std::string& id);
 const Target& ShadowLegacy();
+const Target& WhiteNoise();
 
 bool LeftOut(std::wstring_view relativePath, first_run::Size size);
 int64_t Bytes(const Target& target, first_run::Size size);

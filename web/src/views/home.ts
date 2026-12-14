@@ -168,6 +168,18 @@ const SL_SEASON: SeasonEntry = {
     open : true
 };
 const isPb = (s: SeasonEntry) => s.id === PB_ID || s.current;
+
+const WN_ID = 'whitenoise';
+const WN_SEASON: SeasonEntry = {
+    id : WN_ID,
+    name : 'White Noise',
+    code : 'Y2S4',
+    current : false,
+    access : false,
+    installed : false,
+    version : null,
+    canInstall : false
+};
 const GLYPH_DOWNLOAD = '\uE896', GLYPH_LOCK = '\uE72E', GLYPH_SIGN_IN = '\uE77B', GLYPH_PLAY = '\uE768',
       GLYPH_DELETE = '\uE74D';
 const GLYPH_INFO = '\uE946', GLYPH_WARNING = '\uE7BA', GLYPH_CLOSE = '\uE8BB', GLYPH_CHEVRON = '\uE76C';
@@ -569,7 +581,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             openServers(false);
             serverChoice = {available : false};
             renderServers();
-            seasons = [ slFallback(), CURRENT_SEASON ];
+            seasons = withWhiteNoise([ slFallback(), CURRENT_SEASON ]);
             seasonPick = SL_ID;
             renderSeasons();
             render();
@@ -759,7 +771,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         pbBytes = null;
         await loadSeasons();
     }
-    let seasons: SeasonEntry[] = [ SL_SEASON, CURRENT_SEASON ];
+    let seasons: SeasonEntry[] = [ SL_SEASON, WN_SEASON, CURRENT_SEASON ];
     let seasonPick = SL_ID;
     const pickedSeason = () => seasons.find(s => s.id === seasonPick) ?? seasons.find(s => !isPb(s)) ?? CURRENT_SEASON;
     const pickedTarget = (): GameTarget => {
@@ -777,7 +789,9 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         const locked = !ended && !s.access && !s.canInstall && !s.installed;
         const row = h('div.season-row', h('div.season-mark', initials(s.name)),
                       h('div.who', h('div.strong.nowrap.name', s.name.toUpperCase()),
-                        h('div.body.state', ended ? PB_RAN : s.code)),
+                        h('div.body.state', ended    ? PB_RAN
+                                            : locked ? 'Soon'
+                                                     : s.code)),
                       locked || ended ? icon(GLYPH_LOCK, 'season-lock') : null);
         const button = h('button.row-button.season-button', {type : 'button'}, row) as HTMLButtonElement;
         button.classList.toggle('selected', s.id === seasonPick);
@@ -801,6 +815,16 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     function renderSeasons() { seasonList.replaceChildren(...seasons.map(seasonRow)); }
 
     const slFallback = (): SeasonEntry => ({...SL_SEASON, installed : !!snapshot?.seasonGames?.[SL_ID]?.gamePath});
+    function withWhiteNoise(list: SeasonEntry[]): SeasonEntry[] {
+        const installed = !!snapshot?.seasonGames?.[WN_ID]?.gamePath, early = !!snapshot?.earlySeasons;
+        const fromServer = list.find(s => s.id === WN_ID);
+        const wn:
+            SeasonEntry = {...(fromServer ?? WN_SEASON), installed : (fromServer?.installed ?? false) || installed};
+        wn.canInstall = wn.canInstall || early;
+        const rest = list.filter(s => s.id !== WN_ID);
+        const pb = rest.findIndex(isPb);
+        return pb < 0 ? [...rest, wn ] : [...rest.slice(0, pb), wn, ...rest.slice(pb) ];
+    }
 
     async function loadSeasons() {
         const id = selected(), account = selectedAccount();
@@ -813,6 +837,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         }
         seasons = [...list.filter(s => !isPb(s)), ...list.filter(isPb).map(s => ({...s, ended : true})) ];
         if (!seasons.some(isPb)) seasons.push(CURRENT_SEASON);
+        seasons = withWhiteNoise(seasons);
         if (shell.homeSeason) {
             if (seasons.some(s => s.id === shell.homeSeason)) seasonPick = shell.homeSeason;
             shell.homeSeason = null;
@@ -831,7 +856,9 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         const s = pickedSeason();
         const ended = isPb(s);
         heroTitle.textContent = s.name.toUpperCase();
-        heroTagline.textContent = ended ? 'Ended. ' + PB_RAN + '.' : 'Queue Quick Play and Ranked on RWND.';
+        heroTagline.textContent = ended      ? 'Ended. ' + PB_RAN + '.'
+                                  : s.access ? 'Queue Quick Play and Ranked on RWND.'
+                                             : 'Coming soon.';
         show(gearButton, !ended && s.installed);
         show(pbUninstall, ended && pbBytes !== 0 && !snapshot?.needsGameSetup);
         featured.classList.toggle('other-season', !ended);
@@ -1221,8 +1248,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     function renderServers() {
         const regions = serverChoice.regions ?? [];
         const allowed = serverChoice.allowed ?? [];
-        const serversShown =
-            serverChoice.available && regions.length > 1 && serversFor === selected() && !pickedSeason().ended;
+        const serversShown = serverChoice.available && regions.length > 1 && serversFor === selected() &&
+                             !pickedSeason().ended && pickedSeason().access;
         show(servers, serversShown);
         featured.classList.toggle('with-servers', serversShown);
         const on = regions.filter(r => allowed.includes(r.id));

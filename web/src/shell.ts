@@ -62,6 +62,7 @@ export interface Snapshot {
     outbreak
         ?: {live: boolean; ready : boolean; update : boolean; steam : boolean; installing : boolean; version?: string};
     seasonGames?: Record<string, SeasonGame>;
+    earlySeasons?: boolean;
 }
 export interface SeasonGame {
     gamePath: string;

@@ -27,7 +27,8 @@ class Installation {
 public:
     static constexpr const wchar_t* ExeName = L"RWND.exe";
     static constexpr const wchar_t* LegacyExeName = L"RWND Parabellum.exe";
-    static constexpr const wchar_t* ProductName = L"RWND Parabellum";
+    static constexpr const wchar_t* ProductName = L"RWND";
+    static constexpr const wchar_t* LegacyProductName = L"RWND Parabellum";
     static constexpr const wchar_t* MarkerName = L".rwnd-install";
 
     static fs::path ExeIn(const fs::path& directory);

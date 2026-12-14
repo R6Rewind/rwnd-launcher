@@ -22,6 +22,7 @@ export const SIZE_INFO: Record < DownloadSize, {
 const sizeTables: Record<string, Record<DownloadSize, number>> = {
     '' : {full : 68_516_085_340, medium : 36_710_350_428, small : 29_155_229_276},
     shadowlegacy : {full : 94_362_305_851, medium : 42_203_776_315, small : 25_038_718_267},
+    whitenoise : {full : 52_399_975_817, medium : 27_372_531_081, small : 19_041_627_529},
 };
 const tableOf = (t: GameTarget) => sizeTables[t.season ?? ''] ?? sizeTables[''];
 export const gib = (bytes: number) => Math.round(bytes / 1024 ** 3);
