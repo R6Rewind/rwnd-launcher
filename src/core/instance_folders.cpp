@@ -94,17 +94,59 @@ std::wstring InstanceFolders::StorageDirectory() {
 }
 
 bool InstanceFolders::SupportsHardLinks(const fs::path& anyPathOnDrive) {
-    fs::path root;
+    auto fileSystem = FileSystemOf(anyPathOnDrive);
+    return fileSystem && (IEquals(*fileSystem, L"NTFS") || IEquals(*fileSystem, L"ReFS"));
+}
+
+fs::path InstanceFolders::VolumeOf(const fs::path& anyPathOnDrive) {
+    fs::path full;
     try {
-        root = PathRoot(FullPath(anyPathOnDrive));
+        full = FullPath(anyPathOnDrive);
     } catch (...) {
-        return false;
+        return {};
     }
-    if (root.empty()) return false;
+    wchar_t volume[MAX_PATH + 1] = {};
+    if (GetVolumePathNameW(full.c_str(), volume, MAX_PATH + 1) && volume[0]) return fs::path(volume);
+    try {
+        return PathRoot(full);
+    } catch (...) {
+        return {};
+    }
+}
+
+std::optional<std::wstring> InstanceFolders::FileSystemOf(const fs::path& anyPathOnDrive) {
+    fs::path root = VolumeOf(anyPathOnDrive);
+    if (root.empty()) return std::nullopt;
+    std::wstring r = root.wstring();
+    if (!r.ends_with(L"\\")) r += L"\\";
     wchar_t fileSystem[MAX_PATH + 1] = {};
-    if (!GetVolumeInformationW(root.c_str(), nullptr, 0, nullptr, nullptr, nullptr, fileSystem, MAX_PATH + 1))
-        return false;
-    return IEquals(fileSystem, L"NTFS") || IEquals(fileSystem, L"ReFS");
+    if (!GetVolumeInformationW(r.c_str(), nullptr, 0, nullptr, nullptr, nullptr, fileSystem, MAX_PATH + 1) ||
+        !fileSystem[0])
+        return std::nullopt;
+    return std::wstring(fileSystem);
+}
+
+std::optional<uint64_t> InstanceFolders::FreeBytes(const fs::path& anyPathOnDrive) {
+    fs::path root = VolumeOf(anyPathOnDrive);
+    if (root.empty()) return std::nullopt;
+    ULARGE_INTEGER free{};
+    if (!GetDiskFreeSpaceExW(root.c_str(), &free, nullptr, nullptr)) return std::nullopt;
+    return static_cast<uint64_t>(free.QuadPart);
+}
+
+std::string InstanceFolders::DriveProblemFor(const std::optional<std::wstring>& fileSystem) {
+    if (!fileSystem) return "RWND can't read this drive. Pick a folder on an NTFS drive.";
+    if (IEquals(*fileSystem, L"NTFS") || IEquals(*fileSystem, L"ReFS")) return "";
+    return "This drive is " + Narrow(*fileSystem) + ". Pick a folder on an NTFS drive.";
+}
+
+std::string InstanceFolders::DriveProblem(const fs::path& folder) {
+    return DriveProblemFor(FileSystemOf(folder));
+}
+
+bool InstanceFolders::SameVolume(const fs::path& a, const fs::path& b) {
+    fs::path x = VolumeOf(a), y = VolumeOf(b);
+    return !x.empty() && IEquals(TrimEndSeparator(x.wstring()), TrimEndSeparator(y.wstring()));
 }
 
 std::wstring InstanceFolders::DataDirectory() {
@@ -140,9 +182,18 @@ static std::wstring Extended(const fs::path& path) {
 }
 
 void InstanceFolders::MakeHardLink(const fs::path& newFile, const fs::path& existingFile) {
-    if (!::CreateHardLinkW(Extended(newFile).c_str(), Extended(existingFile).c_str(), nullptr))
-        Throw(ErrorKind::Win32, "Cannot hardlink game data. Use an NTFS instance folder on the game's volume.",
-              static_cast<int>(GetLastError()));
+    if (::CreateHardLinkW(Extended(newFile).c_str(), Extended(existingFile).c_str(), nullptr)) return;
+    const int error = static_cast<int>(GetLastError());
+    for (auto& path : {existingFile, newFile}) {
+        auto fileSystem = FileSystemOf(path);
+        if (!fileSystem || IEquals(*fileSystem, L"NTFS") || IEquals(*fileSystem, L"ReFS")) continue;
+        std::string drive = Narrow(TrimEndSeparator(VolumeOf(path).wstring()));
+        Throw(ErrorKind::Win32,
+              "Drive " + drive + " is " + Narrow(*fileSystem) +
+                  ". Account copies need NTFS. Move the game to an NTFS drive.",
+              error);
+    }
+    Throw(ErrorKind::Win32, "Cannot hardlink game data. Use an NTFS instance folder on the game's volume.", error);
 }
 
 static std::wstring Relative(const fs::path& path, const fs::path& base) {

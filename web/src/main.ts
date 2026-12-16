@@ -17,7 +17,7 @@ async function main() {
     shell.init(info, {
         login : (adding, reauthenticate) => loginView(adding, reauthenticate),
         home : settings => homeView(settings),
-        gameSetup : (fromSettings, verify, target) => gameSetupView(fromSettings, verify, target),
+        gameSetup : (fromSettings, verify, target, move) => gameSetupView(fromSettings, verify, target, move),
         firstRun : target => firstRunView(target),
         size : () => sizeView(),
         setup : () => setupView(),

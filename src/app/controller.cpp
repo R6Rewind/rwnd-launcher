@@ -14,6 +14,7 @@
 #include "core/first_run.h"
 #include "core/game.h"
 #include "core/game_dlls.h"
+#include "core/game_move.h"
 #include "core/installation.h"
 #include "core/instance_folders.h"
 #include "core/log_vault.h"
@@ -142,6 +143,14 @@ std::string DriveText(const fs::path& root) {
     std::string d = Narrow(root.wstring());
     while (!d.empty() && d.back() == '\\') d.pop_back();
     return d;
+}
+
+Json DownloadTargetJson(const fs::path& target, bool preview) {
+    std::string problem = InstanceFolders::DriveProblem(target);
+    auto free = preview ? std::optional<uint64_t>(412ull << 30) : InstanceFolders::FreeBytes(target);
+    return {{"target", Narrow(target.wstring())},
+            {"problem", problem.empty() ? Json(nullptr) : Json(problem)},
+            {"free", free ? Json(*free) : Json(nullptr)}};
 }
 
 bool EarlySeasons() {
@@ -438,6 +447,8 @@ void Controller::FirstRunOutbreak(SteamDownload& game, const std::optional<std::
         SteamDownload more;
         more.onPrompt = game.onPrompt;
         more.onQrCode = game.onQrCode;
+        more.onLog = game.onLog;
+        more.onOutput = game.onOutput;
         more.onProgress = [forward](const SteamProgress& s) {
             forward(s.stage == "Downloading" ? "Downloading Outbreak" : s.stage, s.fraction, s.detail.value_or(""));
         };
@@ -502,6 +513,10 @@ void Controller::LogSteamLines(SteamDownload& download, const fs::path& folder) 
     download.onLog = [this, folder](const std::string& text) {
         if (mode_ != StartMode::Preview)
             download_log::Append(download_log::File(), download_log::Line(UtcNowTicks(), "steam", folder, text));
+    };
+    download.onOutput = [this, folder](const std::string& text) {
+        if (mode_ != StartMode::Preview)
+            download_log::Append(download_log::File(), download_log::Line(UtcNowTicks(), "out", folder, text));
     };
 }
 
@@ -1664,6 +1679,10 @@ void Controller::Register() {
         InstanceFolders::SetGameFolder(L"");
         return {{"result", "removed"}, {"freed", freed.bytes}, {"removed", freed.removed}};
     });
+    s.On("gameFiles.move", [this](const Json& p, const CancelToken& cancel) -> Json {
+        if (auto target = SeasonTarget(p)) return SeasonCall("gameFiles.move", *target, p, cancel);
+        Throw(ErrorKind::InvalidOperation, "Not available for Para Bellum.");
+    });
     s.On("gameFiles.setSize", [this](const Json& p, const CancelToken& cancel) -> Json {
         if (auto target = SeasonTarget(p)) return SeasonCall("gameFiles.setSize", *target, p, cancel);
         fs::path game = FullPath(TrimW(Widen(Prefs().gamePath)));
@@ -1708,6 +1727,7 @@ void Controller::Register() {
             WriteAllText(*job.fileList, first_run::MissingFileList(missing));
             SteamDownload download;
             WireSteam(download);
+            LogSteamLines(download, game);
             {
                 std::lock_guard lock(steamMutex_);
                 download_ = &download;
@@ -1751,7 +1771,8 @@ void Controller::Register() {
     s.On("gameSetup.resolveDownload", [this](const Json& p, const CancelToken& cancel) -> Json {
         if (auto target = SeasonTarget(p)) return SeasonCall("gameSetup.resolveDownload", *target, p, cancel);
         try {
-            return {{"target", Narrow(ResolveDownloadTarget(Widen(Str(p, "folder").value_or(""))).wstring())}};
+            return DownloadTargetJson(ResolveDownloadTarget(Widen(Str(p, "folder").value_or(""))),
+                                      mode_ == StartMode::Preview);
         } catch (const Error&) {
             return {{"target", nullptr}};
         }
@@ -1771,9 +1792,8 @@ void Controller::Register() {
         const std::string typed = password.value_or("");
         auto run = [&]() -> Json {
             fs::path drive = PathRoot(target);
-            if (!InstanceFolders::SupportsHardLinks(drive))
-                Throw(ErrorKind::Argument,
-                      "Drive " + DriveText(drive) + " can't hold the game: it isn't NTFS. Choose another drive.");
+            if (std::string problem = InstanceFolders::DriveProblem(target); !problem.empty())
+                Throw(ErrorKind::Argument, problem);
             bool repair = Bool(p, "repair");
             if (!repair && DirExists(target) && FileExists(target / L"RainbowSix.exe") &&
                 game_build::Verify(target.wstring()).ok) {
@@ -1913,6 +1933,7 @@ void Controller::Register() {
             }
             shell_->Emit("steam.qr", {{"rows", rows}});
         };
+        LogSteamLines(download, fs::path(InstanceFolders::StorageDirectory()) / L"Content");
         {
             std::lock_guard lock(steamMutex_);
             download_ = &download;
@@ -2202,6 +2223,7 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             if (auto it = prefs.seasons.find(target.id); it != prefs.seasons.end()) folder = Trim(it->second.gamePath);
         }
         if (folder.empty()) Throw(ErrorKind::InvalidOperation, "Install Shadow Legacy first.");
+        if (moving_) Throw(ErrorKind::InvalidOperation, "Wait for the move to finish.");
         fs::path source = FullPath(Widen(folder));
         BuildCheck check = season_game::Check(target, source.wstring(), cancel);
         if (!check.ok) Throw(ErrorKind::InvalidOperation, check.title + ". " + check.reason);
@@ -2457,6 +2479,9 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
     if (id == season_game::WhiteNoise().id && !EarlySeasons() &&
         (method == "steam.download" || method == "gameFiles.setSize"))
         Throw(ErrorKind::InvalidOperation, "Not open yet.");
+    static const std::set<std::string> waitForMove = {"steam.download", "gameFiles.setSize", "gameFiles.uninstall",
+                                                      "gameFiles.verify", "gameSetup.finish"};
+    if (moving_ && waitForMove.contains(method)) Throw(ErrorKind::InvalidOperation, "Wait for the move to finish.");
     auto saved = [this, &id] {
         Preferences prefs = Prefs();
         return prefs.seasons[id];
@@ -2516,8 +2541,8 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
     }
     if (method == "gameSetup.resolveDownload") {
         try {
-            return {{"target",
-                     Narrow(season_game::ResolveDownloadTarget(t, Widen(Str(p, "folder").value_or(""))).wstring())}};
+            return DownloadTargetJson(season_game::ResolveDownloadTarget(t, Widen(Str(p, "folder").value_or(""))),
+                                      mode_ == StartMode::Preview);
         } catch (const Error&) {
             return {{"target", nullptr}};
         }
@@ -2580,6 +2605,8 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
         } catch (const Error&) {
             Throw(ErrorKind::Argument, "Choose a valid download folder.");
         }
+        if (std::string problem = InstanceFolders::DriveProblem(target); !problem.empty())
+            Throw(ErrorKind::Argument, problem);
         bool repair = Bool(p, "repair");
         if (!repair && season_game::Check(t, target.wstring(), cancel).ok)
             return {{"result", "alreadyGood"}, {"target", Narrow(target.wstring())}};
@@ -2660,6 +2687,79 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
             s.steamDownloadFolder.reset();
         });
         return {{"result", "removed"}, {"freed", freed.bytes}, {"removed", freed.removed}};
+    }
+    if (method == "gameFiles.move") {
+        fs::path copies = game.empty() ? fs::path() : sl_play::InstancesRoot(game.wstring());
+        auto plan = game_move::Check(t, game, Widen(Str(p, "folder").value_or("")), uninstall_pick::SystemGuard(),
+                                     {copies, fs::path(InstanceFolders::DataDirectory())});
+        if (plan.problem.empty() &&
+            InstanceFolders::Within(sl_play::InstancesRoot(plan.to.wstring()).wstring(), plan.to.wstring()))
+            plan.problem = game_move::RefusedText;
+        Json info = {{"target", plan.to.empty() ? Json(nullptr) : Json(Narrow(plan.to.wstring()))},
+                     {"bytes", plan.bytes},
+                     {"sameDrive", plan.sameDrive},
+                     {"free", plan.free ? Json(*plan.free) : Json(nullptr)},
+                     {"problem", plan.problem.empty() ? Json(nullptr) : Json(plan.problem)}};
+        if (!Bool(p, "confirm")) {
+            info["result"] = "check";
+            return info;
+        }
+        if (!plan.problem.empty()) Throw(ErrorKind::Argument, plan.problem);
+        if (task_.exchange(true) || SteamDownloadRunning())
+            Throw(ErrorKind::InvalidOperation, "Wait for the current task to finish.");
+        struct Task {
+            Controller* c;
+            ~Task() { c->task_ = false; }
+        } task{this};
+        std::vector<fs::path> old = first_run::AccountCopies(game, {copies});
+        std::vector<fs::path> folders = {game, copies};
+        if (!Running().empty() || uninstall_pick::GameRunsIn(folders))
+            Throw(ErrorKind::InvalidOperation, "Close the game first.");
+        BuildCheck before = season_game::Check(t, game.wstring(), cancel);
+        if (!before.ok) Throw(ErrorKind::InvalidOperation, before.title + ". " + before.reason);
+        moving_ = true;
+        busy_ = true;
+        struct Idle {
+            Controller* c;
+            ~Idle() {
+                c->moving_ = false;
+                c->busy_ = false;
+            }
+        } idle{this};
+        auto progress = [this](const std::string& stage, std::optional<double> fraction, const std::string& detail) {
+            shell_->Emit(
+                "gameMove.progress",
+                {{"stage", stage}, {"fraction", fraction ? Json(*fraction) : Json(nullptr)}, {"detail", detail}});
+        };
+        game_move::Move(
+            plan, progress,
+            [&](const fs::path& staged) {
+                BuildCheck check = season_game::Check(t, staged.wstring(), cancel);
+                return check.ok ? std::string() : check.title + ".";
+            },
+            cancel);
+        SavePrefs([&](Preferences& prefs) {
+            auto& season = prefs.seasons[id];
+            season.gamePath = Narrow(plan.to.wstring());
+            season.steamDownloadFolder.reset();
+        });
+        progress("Removing the old files", std::nullopt, "");
+        for (auto& copy : old) try {
+                first_run::Uninstall(first_run::WholeFolder(copy));
+            } catch (const Error&) {
+            }
+        int left = 0;
+        try {
+            left = game_move::RemoveOld(t, plan.from);
+        } catch (const Error&) {
+        }
+        if (mode_ != StartMode::Preview)
+            download_log::Append(download_log::File(),
+                                 download_log::Line(UtcNowTicks(), "moved", plan.from,
+                                                    "to " + Narrow(plan.to.wstring()) +
+                                                        (plan.sameDrive ? " (same drive)" : "") +
+                                                        "; old files left: " + std::to_string(left)));
+        return {{"result", "moved"}, {"target", Narrow(plan.to.wstring())}, {"left", left}};
     }
     if (method == "gameFiles.setSize") {
         if (game.empty() || !DirExists(game))

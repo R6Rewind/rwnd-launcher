@@ -5,7 +5,7 @@ import {shell, gameOf, PARA_BELLUM, seasonParam, type GameTarget, type Snapshot,
 import {defaultButton, sideLayout} from './side';
 import {SIZE_INFO, sizeGb, sizePage, parseSize} from './sizePage';
 import {outbreakDialog, type SteamSignIn} from './outbreak';
-import type {PromptKind, SteamProgress} from './gameSetup';
+import {downloadLine, type DownloadTarget, type PromptKind, type SteamProgress} from './gameSetup';
 
 export type CheckKind = 'ok'|'missing'|'partial'|'other'|'fix';
 export interface FolderCheck {
@@ -253,15 +253,19 @@ export function firstRunView(which: GameTarget = PARA_BELLUM): FirstRunView {
     let defaultFolder = shell.info.defaultDownloadFolder;
     const downloadFolder = () =>
         lastCheck?.kind === 'other' || !game.input.value.trim() ? defaultFolder : game.input.value.trim();
+    let targetAsk = 0;
     async function targetChanged() {
         const folder = downloadFolder();
-        const result = await rpc<{target : string | null}>('gameSetup.resolveDownload', {folder, ...P})
-                           .catch(() => ({target : folder}));
-        const typed = game.input.value.trim().replace(/[\\/]+$/, '').toLowerCase();
-        targetText.textContent = !result.target                          ? 'Choose a valid folder.'
-                                 : result.target.toLowerCase() === typed ? ''
-                                                                         : 'Downloads to ' + result.target;
+        const ask = ++targetAsk;
+        const result = await rpc<DownloadTarget>('gameSetup.resolveDownload', {folder, ...P})
+                           .catch((): DownloadTarget => ({target : folder}));
+        if (ask !== targetAsk) return;
+        const line = downloadLine(result, game.input.value);
+        targetText.textContent = !result.target ? 'Choose a valid folder.' : line.text;
+        targetText.style.color = line.bad ? 'var(--bad)' : 'var(--dim)';
         show(targetText, targetText.textContent !== '');
+        nextButton.disabled = line.bad;
+        downloadButton.disabled = line.bad;
         gameStep.note.textContent = sizeGb(page.value, which) + ' GB';
     }
 

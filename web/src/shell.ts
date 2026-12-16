@@ -116,7 +116,7 @@ const UnreachableAfterMs = 15_000;
 
 type ViewFactory = {
     login(adding: boolean, reauthenticate?: string): View; home(settings: boolean) : View;
-    gameSetup(fromSettings: boolean, verify?: boolean, target?: GameTarget) : View;
+    gameSetup(fromSettings: boolean, verify?: boolean, target?: GameTarget, move?: boolean) : View;
     firstRun(target?: GameTarget) : View;
     size() : View;
     setup() : View
@@ -215,10 +215,11 @@ class Shell {
     }
 
     homeSeason: string|null = null;
-    showGameSetup(fromSettings: boolean, verify = false, target: GameTarget = PARA_BELLUM) {
+    showGameSetup(fromSettings: boolean, verify = false, target: GameTarget = PARA_BELLUM, move = false) {
         this.home = undefined;
         this.homeSeason = target.season;
-        this.show(fromSettings ? this.views.gameSetup(fromSettings, verify, target) : this.views.firstRun(target));
+        this.show(fromSettings ? this.views.gameSetup(fromSettings, verify, target, move)
+                               : this.views.firstRun(target));
         this.updateTray(null, 'Finish setup to play', false);
     }
 

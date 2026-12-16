@@ -32,6 +32,12 @@ public:
     static bool MoveStore(const fs::path& fromStorage, const fs::path& toStorage);
     static void SetGameFolder(const std::wstring& gameFolder);
     static bool SupportsHardLinks(const fs::path& anyPathOnDrive);
+    static fs::path VolumeOf(const fs::path& anyPathOnDrive);
+    static std::optional<std::wstring> FileSystemOf(const fs::path& anyPathOnDrive);
+    static std::optional<uint64_t> FreeBytes(const fs::path& anyPathOnDrive);
+    static std::string DriveProblem(const fs::path& folder);
+    static std::string DriveProblemFor(const std::optional<std::wstring>& fileSystem);
+    static bool SameVolume(const fs::path& a, const fs::path& b);
     static InstancePlan Plan(const fs::path& source, const fs::path& destination);
     static fs::path Prepare(const fs::path& source, const fs::path& instancesRoot, const Guid& playerId);
     static bool Within(const std::wstring& path, const std::wstring& parent);

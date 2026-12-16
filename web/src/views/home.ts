@@ -506,26 +506,27 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const verifyItem = gearItem('\uE90F', 'Verify and repair');
     const openGameItem = gearItem('\uE838', 'Open game folder');
     const changeGameItem = gearItem('', 'Change game folder');
+    const moveGameItem = gearItem('\uE8DE', 'Move game');
     const uninstallItem = gearItem('\uE74D', 'Uninstall game files');
     uninstallItem.classList.add('danger-item');
     const gearClose =
         h('button.chrome-button.ob-close', {type : 'button', title : 'Close'}, '\uE8BB') as HTMLButtonElement;
     const gearTitle = h('span.eyebrow.accent', tracked('GAME FILES'));
-    const gearMenu =
-        h('div.ob-modal.hidden',
-          h('div.ob-dialog.glass-strong.gear-panel', gearClose, gearTitle, sizeItem, h('div.sep'), verifyItem,
-            openGameItem, changeGameItem, uninstallItem, h('div.sep'), h('span.eyebrow', tracked('MOUSE')),
-            h('div.gear-mouse',
-              h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Sensitivity multiplier'), mouseHint),
-              mouse.box, mouseReset),
-            h('div.sep'), h('span.eyebrow', tracked('DISPLAY')),
-            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Window mode')),
-              windowModeBox.box),
-            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Resolution')),
-              resolutionBox.box),
-            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'FPS limit'), fpsHint),
-              fps.box, fpsToggle.el),
-            vulkanRow));
+    const gearMenu = h(
+        'div.ob-modal.hidden',
+        h('div.ob-dialog.glass-strong.gear-panel', gearClose, gearTitle, sizeItem, h('div.sep'), verifyItem,
+          openGameItem, changeGameItem, moveGameItem, uninstallItem, h('div.sep'), h('span.eyebrow', tracked('MOUSE')),
+          h('div.gear-mouse',
+            h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Sensitivity multiplier'), mouseHint),
+            mouse.box, mouseReset),
+          h('div.sep'), h('span.eyebrow', tracked('DISPLAY')),
+          h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Window mode')),
+            windowModeBox.box),
+          h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Resolution')),
+            resolutionBox.box),
+          h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'FPS limit'), fpsHint),
+            fps.box, fpsToggle.el),
+          vulkanRow));
     const steamDialog = outbreakDialog(choice => updateOutbreak(choice), () => outbreakCall?.cancel());
     const graphicsDialog = confirmDialog({
         eyebrow : 'GRAPHICS',
@@ -1793,6 +1794,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         showFps(game?.fpsLimit ?? null);
         showDisplay(game?.windowMode ?? null, game?.resolution ?? null);
         showVulkan(which);
+        show(moveGameItem, !!which.season);
         show(gearMenu, true);
         gearMenu.animate([ {opacity : 0}, {opacity : 1} ], {duration : 150});
         (sizeItem as HTMLElement).focus();
@@ -1845,6 +1847,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     verifyGame.onclick = notWhileBusy(() => shell.showGameSetup(true, true, {season : SL_ID, name : 'Shadow Legacy'}));
     verifyItem.onclick = notWhileBusy(() => shell.showGameSetup(true, true, pickedTarget()));
     changeGameItem.onclick = notWhileBusy(() => shell.showGameSetup(true, false, pickedTarget()));
+    moveGameItem.onclick = notWhileBusy(() => shell.showGameSetup(true, false, pickedTarget(), true));
     openGameItem.onclick = () => {
         closeGear();
         rpc('shell.openFolder', {which : 'game', ...seasonParam(pickedTarget())})

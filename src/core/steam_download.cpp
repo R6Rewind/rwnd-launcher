@@ -278,8 +278,14 @@ bool SteamDownload::CheckStall(uint64_t io, uint64_t now) {
     return true;
 }
 
+void SteamDownload::Output(const std::wstring& trimmed) {
+    if (onOutput) onOutput(download_log::Clean(Narrow(trimmed), secrets_));
+}
+
 void SteamDownload::Line(const std::wstring& text) {
+    const bool qrRow = state_.qr.has_value();
     if (QrLine(text)) {
+        if (!qrRow) Output(TrimW(text));
         Activity(true);
         return;
     }
@@ -287,6 +293,9 @@ void SteamDownload::Line(const std::wstring& text) {
     if (trimmed.empty()) return;
     state_.lastLine = Narrow(trimmed);
     if (RetryLine(trimmed)) return;
+    static const std::wregex percentRx(LR"(^\d{1,3}\.\d+% .+$)");
+    if (!std::regex_match(trimmed, percentRx)) Output(trimmed);
+    if (Starts(trimmed, L"Connecting to Steam3") || Starts(trimmed, L"Logging")) state_.steam = true;
     if (Contains(trimmed, L"previous 2-factor auth code you have provided is incorrect")) {
         codeRejected_ = true;
         Activity(true);
@@ -438,6 +447,7 @@ void SteamDownload::ReportWritten(uint64_t bytes) {
 bool SteamDownload::FeedPartial(const std::wstring& text) {
     std::lock_guard lock(mutex_);
     if (!text.ends_with(L": ") || !Prompt(text)) return false;
+    Output(TrimW(text));
     Activity(true);
     return true;
 }
@@ -475,32 +485,27 @@ void SteamDownload::Run(const std::optional<std::string>& username, const std::o
     Run(SteamJob::ParaBellum(), username, password, folder, remember, cancel);
 }
 
-void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& username,
-                        const std::optional<std::string>& password, const fs::path& folder, bool remember,
-                        const CancelToken& cancel) {
-    Require(job.app != 0 && !job.depots.empty(), "Invalid Steam download job.");
-    fs::path exe = EnsureTool(
-        [this](double p) {
-            if (onProgress) onProgress({"Getting the Steam downloader", 0, 0, p});
-        },
-        cancel);
-    password_ = password && !password->empty() ? password : std::nullopt;
-    if (password_) {
-        std::lock_guard lock(mutex_);
-        secrets_.push_back(*password_);
+bool SteamDownload::RetryListStall(int done) {
+    std::lock_guard lock(mutex_);
+    return done < ListRetries && ListRuleOn() && state_.error && *state_.error == ListStallMessage;
+}
+
+uint32_t SteamDownload::LoginId() {
+    uint32_t id = 0;
+    while (id == 0) {
+        Bytes random = RandomBytes(sizeof id);
+        memcpy(&id, random.data(), sizeof id);
     }
-    CreateDirectories(folder);
-    {
-        std::lock_guard lock(mutex_);
-        depots_.clear();
-        for (auto& [depot, manifest] : job.depots) depots_.push_back(depot);
-    }
+    return id;
+}
+
+std::vector<std::wstring> SteamDownload::Arguments(const SteamJob& job, const std::optional<std::string>& username,
+                                                   const fs::path& folder, bool remember, uint32_t loginId) {
     std::vector<std::wstring> arguments = {L"-app", std::to_wstring(job.app), L"-depot"};
     for (auto& [depot, manifest] : job.depots) arguments.push_back(std::to_wstring(depot));
     arguments.push_back(L"-manifest");
     for (auto& [depot, manifest] : job.depots) arguments.push_back(std::to_wstring(manifest));
     if (job.fileList) {
-        Require(FileExists(*job.fileList), "The Steam file list is missing.");
         arguments.push_back(L"-filelist");
         arguments.push_back(job.fileList->wstring());
     }
@@ -514,8 +519,141 @@ void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& u
     arguments.push_back(folder.wstring());
     arguments.push_back(L"-validate");
     if (remember) arguments.push_back(L"-remember-password");
+    arguments.push_back(L"-loginid");
+    arguments.push_back(std::to_wstring(loginId));
+    return arguments;
+}
 
-    if (onProgress) onProgress({"Connecting to Steam"});
+bool SteamDownload::StartupFailure(uint32_t exitCode, bool error, bool finished, bool steam,
+                                   const std::optional<std::string>& lastLine, uint64_t ranMs) {
+    if (exitCode == 0 || error || finished) return false;
+    std::string last = ToLowerAscii(Trim(lastLine.value_or("")));
+    while (!last.empty() && last.back() == '.') last.pop_back();
+    const bool ownPath = EndsWith(last, "depotdownloader.exe");
+    return ownPath || (!steam && ranMs < StartupMs);
+}
+
+std::string SteamDownload::StartupMessage(uint32_t exitCode) {
+    char code[16];
+    if (exitCode < 0x10000)
+        snprintf(code, sizeof code, "%u", exitCode);
+    else
+        snprintf(code, sizeof code, "0x%08X", exitCode);
+    return std::string("The Steam downloader couldn't start on this PC (code ") + code +
+           "). Restart your PC and try again. If it keeps happening, open a ticket and attach launcher-download.log.";
+}
+
+void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& username,
+                        const std::optional<std::string>& password, const fs::path& folder, bool remember,
+                        const CancelToken& cancel) {
+    Require(job.app != 0 && !job.depots.empty(), "Invalid Steam download job.");
+    auto toolProgress = [this](double p) {
+        if (onProgress) onProgress({"Getting the Steam downloader", 0, 0, p});
+    };
+    fs::path exe = EnsureTool(toolProgress, cancel);
+    std::optional<std::string> known = password && !password->empty() ? password : std::nullopt;
+    struct Wipe {
+        std::optional<std::string>& text;
+        ~Wipe() {
+            if (text) {
+                SecureZeroMemory(text->data(), text->size());
+                text.reset();
+            }
+        }
+    } wipe{known};
+    if (known) {
+        std::lock_guard lock(mutex_);
+        secrets_.push_back(*known);
+    }
+    CreateDirectories(folder);
+    {
+        std::lock_guard lock(mutex_);
+        depots_.clear();
+        for (auto& [depot, manifest] : job.depots) depots_.push_back(depot);
+    }
+    if (job.fileList) Require(FileExists(*job.fileList), "The Steam file list is missing.");
+    int listRetries = 0;
+    bool refetched = false;
+    std::string stage = "Connecting to Steam";
+    for (;;) {
+        {
+            std::lock_guard lock(mutex_);
+            password_ = known;
+        }
+        uint64_t ranMs = 0;
+        const DWORD exitCode =
+            RunOnce(exe, Arguments(job, username, folder, remember, LoginId()), stage, cancel, ranMs);
+        {
+            std::lock_guard lock(mutex_);
+            if (password_) {
+                SecureZeroMemory(password_->data(), password_->size());
+                password_.reset();
+            }
+        }
+        cancel.ThrowIfCanceled();
+        std::unique_lock lock(mutex_);
+        if (exitCode != 0 || !state_.finished) {
+            if (onLog)
+                onLog("downloader ended: exit code " + std::to_string(exitCode) + " after " +
+                      std::to_string(ranMs / 1000) + " s" +
+                      (state_.error ? "; " + download_log::Clean(*state_.error, secrets_) : std::string()) +
+                      "; last line: " + download_log::Clean(state_.lastLine.value_or("none"), secrets_));
+        }
+        const bool listStall =
+            listRetries < ListRetries && ListRuleOn() && state_.error && *state_.error == ListStallMessage;
+        if (listStall) {
+            listRetries++;
+            if (onLog)
+                onLog("files list stall: starting the downloader again (" + std::to_string(listRetries) + " of " +
+                      std::to_string(ListRetries) + ")");
+            stage = ListRetryStage;
+            continue;
+        }
+        if (StartupFailure(exitCode, state_.error.has_value(), state_.finished, state_.steam, state_.lastLine, ranMs)) {
+            if (!refetched) {
+                refetched = true;
+                if (onLog) onLog("downloader didn't start: getting a new copy of it and trying once more");
+                lock.unlock();
+                try {
+                    if (DirExists(ToolDirectory())) DeleteTree(ToolDirectory());
+                } catch (const Error&) {
+                }
+                exe = EnsureTool(toolProgress, cancel);
+                stage = "Connecting to Steam";
+                continue;
+            }
+            Throw(ErrorKind::SteamDownload, StartupMessage(exitCode));
+        }
+        if (state_.error) Throw(ErrorKind::SteamDownload, *state_.error);
+        if (exitCode != 0 || !state_.finished) {
+            std::string last = state_.lastLine.value_or("");
+            while (!last.empty() && last.back() == '.') last.pop_back();
+            Throw(ErrorKind::SteamDownload, "The download stopped" +
+                                                (last.empty() ? std::string(".") : ": " + last + ".") +
+                                                " Start it again to resume.");
+        }
+        return;
+    }
+}
+
+uint32_t SteamDownload::RunOnce(const fs::path& exe, const std::vector<std::wstring>& arguments,
+                                const std::string& stage, const CancelToken& cancel, uint64_t& ranMs) {
+    {
+        std::lock_guard lock(mutex_);
+        if (stdin_) {
+            CloseHandle(stdin_);
+            stdin_ = nullptr;
+        }
+        if (process_) {
+            CloseHandle(process_);
+            process_ = nullptr;
+        }
+        if (job_) {
+            CloseHandle(job_);
+            job_ = nullptr;
+        }
+    }
+    if (onProgress) onProgress({stage});
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE inRead, inWrite, outRead, outWrite, errRead, errWrite;
     CreatePipe(&inRead, &inWrite, &sa, 0);
@@ -533,8 +671,10 @@ void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& u
     std::wstring command = QuoteArgument(exe.wstring()) + L" " + JoinArguments(arguments);
     std::wstring directory = ToolDirectory().wstring();
     SetEnvironmentVariableW(L"DOTNET_SYSTEM_CONSOLE_ALLOW_ANSI_COLOR_REDIRECTION", nullptr);
+    const uint64_t startedAt = GetTickCount64();
     BOOL started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
                                   CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, directory.c_str(), &si, &pi);
+    const DWORD startError = started ? 0 : GetLastError();
     CloseHandle(inRead);
     CloseHandle(outWrite);
     CloseHandle(errWrite);
@@ -542,39 +682,41 @@ void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& u
         CloseHandle(inWrite);
         CloseHandle(outRead);
         CloseHandle(errRead);
-        Throw(ErrorKind::SteamDownload, "Windows didn't start the Steam downloader.");
+        if (onLog) onLog("Windows didn't start the downloader (error " + std::to_string(startError) + ")");
+        Throw(ErrorKind::SteamDownload, "Windows didn't start the Steam downloader.", static_cast<int>(startError));
     }
-    job_ = CreateJobObjectW(nullptr, nullptr);
-    if (job_) {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &info, sizeof info))
-            AssignProcessToJobObject(job_, pi.hProcess);
+        if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info))
+            AssignProcessToJobObject(job, pi.hProcess);
     }
-    ResumeThread(pi.hThread);
-    CloseHandle(pi.hThread);
     {
         std::lock_guard lock(mutex_);
+        job_ = job;
         process_ = pi.hProcess;
         stdin_ = inWrite;
         state_ = State();
         activeAt_ = GetTickCount64(), io_ = 0, loggedAt_ = 0, waiting_ = false, retries_ = 0, unlogged_ = 0;
         listing_ = false;
     }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
     CancelRegistration stop(cancel, [this] {
         std::lock_guard lock(mutex_);
         Kill();
     });
     std::thread errors([this, errRead] { Pump(errRead); });
     std::atomic<bool> pumping = true;
-    std::thread ticker([this, &pumping] {
+    std::thread ticker([this, &pumping, job] {
         for (int tick = 0; pumping; tick++) {
             Sleep(100);
             if (tick % 15 != 14) continue;
             uint64_t io = 0;
             JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION info{};
-            if (job_ && QueryInformationJobObject(job_, JobObjectBasicAndIoAccountingInformation, &info, sizeof info,
-                                                  nullptr)) {
+            if (job &&
+                QueryInformationJobObject(job, JobObjectBasicAndIoAccountingInformation, &info, sizeof info, nullptr)) {
                 ReportWritten(info.IoInfo.WriteTransferCount);
                 io = info.IoInfo.ReadTransferCount + info.IoInfo.WriteTransferCount + info.IoInfo.OtherTransferCount;
             }
@@ -591,21 +733,10 @@ void SteamDownload::Run(const SteamJob& job, const std::optional<std::string>& u
     CloseHandle(outRead);
     CloseHandle(errRead);
     WaitForSingleObject(pi.hProcess, INFINITE);
+    ranMs = GetTickCount64() - startedAt;
     DWORD exitCode = 1;
     GetExitCodeProcess(pi.hProcess, &exitCode);
-    if (password_) {
-        SecureZeroMemory(password_->data(), password_->size());
-        password_.reset();
-    }
-    cancel.ThrowIfCanceled();
-    std::lock_guard lock(mutex_);
-    if (state_.error) Throw(ErrorKind::SteamDownload, *state_.error);
-    if (exitCode != 0 || !state_.finished) {
-        std::string last = state_.lastLine.value_or("");
-        while (!last.empty() && last.back() == '.') last.pop_back();
-        Throw(ErrorKind::SteamDownload, "The download stopped" + (last.empty() ? std::string(".") : ": " + last + ".") +
-                                            " Start it again to resume.");
-    }
+    return exitCode;
 }
 
 }

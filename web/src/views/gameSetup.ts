@@ -45,9 +45,34 @@ interface VerifyReport {
     fixed: number;
     fixedFiles: string[];
 }
+export interface DownloadTarget {
+    target: string|null;
+    problem?: string|null;
+    free?: number|null;
+}
+interface MoveCheck {
+    target: string|null;
+    bytes: number;
+    free: number|null;
+    sameDrive: boolean;
+    problem: string|null;
+}
 
-export function gameSetupView(fromSettings: boolean, startVerify = false,
-                              which: GameTarget = PARA_BELLUM): GameSetupView {
+export const gbText = (bytes: number) =>
+    bytes >= 10 * 1024 ** 3 ? `${Math.round(bytes / 1024 ** 3)} GB` : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+export function downloadLine(result: DownloadTarget, typed: string): {text: string; bad : boolean} {
+    if (!result.target) return {text : 'Enter a valid folder.', bad : true};
+    if (result.problem) return {text : result.problem, bad : true};
+    const known = typeof result.free === 'number';
+    const differs = result.target.toLowerCase() !== typed.trim().replace(/[\\/]+$/, '').toLowerCase();
+    const parts: string[] = [];
+    if (differs || known) parts.push('Downloads to ' + result.target + '.');
+    if (known) parts.push(gbText(result.free!) + ' free.');
+    return {text : parts.join(' '), bad : false};
+}
+
+export function gameSetupView(fromSettings: boolean, startVerify = false, which: GameTarget = PARA_BELLUM,
+                              startMove = false): GameSetupView {
     const P = seasonParam(which);
     const eyebrow = h('div.eyebrow.accent', tracked(fromSettings ? 'GAME FOLDER' : 'SETUP  ·  GAME FOLDER'));
     const pickTitle = (fromSettings ? 'Find ' : 'Install ') + which.name;
@@ -157,7 +182,36 @@ export function gameSetupView(fromSettings: boolean, startVerify = false,
     const steamPanel = h('div.hidden', {style : {marginTop : '26px'}}, steamForm, progressPanel, licence);
     const error = h('div.body.hidden', {style : {color : 'var(--bad)', marginTop : '14px'}});
 
-    const content = h('div', eyebrow, heading, pickPanel, steamPanel, error);
+    const moveNow = h('div.body', {style : {fontSize : '14px', color : 'var(--dim)'}});
+    const moveTo = textBox();
+    const browseMove =
+        h('button.btn.ghost', {type : 'button'}, icon('\uE8B7'), h('span', 'Browse')) as HTMLButtonElement;
+    const moveText = h('div.body.hidden', {style : {fontSize : '14px', color : 'var(--dim)', marginTop : '8px'}});
+    const moveButton = h('button.btn.primary.big',
+                         {type : 'button', style : {marginTop : '22px', alignSelf : 'flex-start'}, disabled : true},
+                         icon('\uE8DE'), h('span', 'Move')) as HTMLButtonElement;
+    const moveStage = h('div.strong', {style : {fontSize : '15px', flex : '1'}});
+    const movePercent = h('div.strong', {style : {fontSize : '15px'}});
+    const moveBar = new Progress();
+    moveBar.el.style.marginTop = '8px';
+    const moveCancel = h('button.link', {type : 'button', style : {fontSize : '14px', marginLeft : '12px'}},
+                         'Cancel') as HTMLButtonElement;
+    const moveDetail =
+        h('div.body.nowrap', {style : {fontSize : '13px', color : 'var(--dim)', flex : '1', whiteSpace : 'nowrap'}});
+    const moveProgress =
+        h('div.hidden', {style : {marginTop : '18px'}}, h('div', {style : {display : 'flex'}}, moveStage, movePercent),
+          moveBar.el,
+          h('div', {style : {display : 'flex', marginTop : '8px', alignItems : 'flex-start'}}, moveDetail, moveCancel));
+    const movePanel = h('div.hidden', {style : {marginTop : '26px', display : 'flex', flexDirection : 'column'}},
+                        moveNow, h('div.eyebrow', {style : {margin : '22px 0 8px'}}, tracked('MOVE TO')),
+                        h('div.field-row', moveTo.box, browseMove), moveText, moveButton, moveProgress);
+    if (startMove) {
+        heading.textContent = 'Move ' + which.name;
+        show(pickPanel, false);
+        show(movePanel, true);
+    }
+
+    const content = h('div', eyebrow, heading, pickPanel, steamPanel, movePanel, error);
     const layout = sideLayout(content, {scroll : true});
     show(layout.back, fromSettings);
     const steamModal = outbreakDialog(choice => download(choice), () => downloading?.cancel(), {
@@ -175,7 +229,10 @@ export function gameSetupView(fromSettings: boolean, startVerify = false,
     let repairing = false;
     let autoVerified = false;
     let verifiedFolder: string|null = null;
-    defaultButton(layout.el, () => steamModal.isOpen                         ? null
+    let moving: Call<{result : string; target : string; left : number}>|null = null;
+    let moveTimer = 0, moveAsk = 0, targetAsk = 0;
+    defaultButton(layout.el, () => startMove                                 ? (moveButton.disabled ? null : moveButton)
+                                   : steamModal.isOpen                       ? null
                                    : steamPanel.classList.contains('hidden') ? continueButton
                                                                              : startButton);
 
@@ -351,15 +408,18 @@ export function gameSetupView(fromSettings: boolean, startVerify = false,
     async function targetChanged() {
         if (repairing) {
             targetText.textContent = 'Checks ' + target.input.value + ' and downloads only the files that don\'t match.';
+            targetText.style.color = 'var(--dim)';
+            startButton.disabled = false;
             return;
         }
-        const result =
-            await rpc<{target : string | null}>('gameSetup.resolveDownload', {folder : target.input.value, ...P});
-        const typed = target.input.value.trim().replace(/[\\/]+$/, '').toLowerCase();
-        targetText.textContent = !result.target                          ? 'Enter a valid folder.'
-                                 : result.target.toLowerCase() === typed ? ''
-                                                                         : 'Downloads to ' + result.target;
-        show(targetText, targetText.textContent !== '');
+        const ask = ++targetAsk;
+        const result = await rpc<DownloadTarget>('gameSetup.resolveDownload', {folder : target.input.value, ...P});
+        if (ask !== targetAsk) return;
+        const line = downloadLine(result, target.input.value);
+        targetText.textContent = line.text;
+        targetText.style.color = line.bad ? 'var(--bad)' : 'var(--dim)';
+        show(targetText, line.text !== '');
+        startButton.disabled = line.bad;
     }
     target.input.addEventListener('input', targetChanged);
     showSteamButton.onclick = () => showSteam(true);
@@ -368,7 +428,12 @@ export function gameSetupView(fromSettings: boolean, startVerify = false,
             steamModal.open({title : repairing ? 'Repair with Steam' : 'Download with Steam'});
     };
     layout.back.onclick = () => {
-        if (downloading || verifying) return;
+        if (downloading || verifying || moving) return;
+        if (startMove) {
+            shell.homeSeason = which.season;
+            shell.showHome();
+            return;
+        }
         if (!steamPanel.classList.contains('hidden'))
             showSteam(false);
         else if (fromSettings) {
@@ -426,7 +491,118 @@ export function gameSetupView(fromSettings: boolean, startVerify = false,
                }
            }),
         on('gameFiles.progress', p => showVerifyProgress(p)),
+        on('gameMove.progress', p => showMoveProgress(p)),
     ];
+
+    function showMoveProgress(p: {stage: string; fraction : number | null; detail : string}) {
+        if (!moving || moveCancel.disabled) return;
+        moveStage.textContent = p.stage;
+        moveBar.indeterminate = p.fraction === null;
+        if (p.fraction !== null) moveBar.value = p.fraction * 100;
+        movePercent.textContent = p.fraction !== null ? Math.round(p.fraction * 100) + '%' : '';
+        moveDetail.textContent = p.detail;
+        show(moveCancel, p.stage !== 'Removing the old files');
+    }
+    async function moveChanged() {
+        const folder = moveTo.input.value.trim();
+        moveButton.disabled = true;
+        if (!folder) {
+            show(moveText, false);
+            return;
+        }
+        const ask = ++moveAsk;
+        let result: MoveCheck;
+        try {
+            result = await rpc<MoveCheck>('gameFiles.move', {folder, ...P});
+        } catch (e) {
+            if (ask === moveAsk) {
+                moveText.textContent = messageOf(e);
+                moveText.style.color = 'var(--bad)';
+                show(moveText, true);
+            }
+            return;
+        }
+        if (ask !== moveAsk) return;
+        const bad = !!result.problem || !result.target;
+        moveText.textContent =
+            result.problem ??
+            (!result.target     ? 'Enter a valid folder.'
+             : result.sameDrive ? `Moves to ${result.target}. Same drive, nothing to copy.`
+                                : `Moves to ${result.target}. Copies ${gbText(result.bytes)}` +
+                                      (result.free !== null ? `, ${gbText(result.free)} free.` : '.'));
+        moveText.style.color = bad ? 'var(--bad)' : 'var(--dim)';
+        show(moveText, true);
+        moveButton.disabled = bad;
+    }
+    const queueMove = () => {
+        clearTimeout(moveTimer);
+        moveButton.disabled = true;
+        moveTimer = window.setTimeout(moveChanged, 350);
+    };
+    moveTo.input.addEventListener('input', queueMove);
+    browseMove.onclick = async () => {
+        if (moving) return;
+        const chosen = await rpc<string|null>(
+            'shell.browseFolder',
+            {title : 'Choose where to move ' + which.name, initial : moveTo.input.value.trim(), parentFallback : true});
+        if (chosen) {
+            moveTo.input.value = chosen;
+            clearTimeout(moveTimer);
+            moveChanged();
+        }
+    };
+    async function runMove() {
+        if (moving || shell.busy || moveButton.disabled) return;
+        show(error, false);
+        show(moveButton, false);
+        show(moveText, false);
+        show(layout.back, false);
+        moveTo.input.disabled = true;
+        browseMove.disabled = true;
+        moveCancel.disabled = false;
+        show(moveCancel, true);
+        show(moveProgress, true);
+        moveStage.textContent = 'Starting';
+        movePercent.textContent = '';
+        moveDetail.textContent = '';
+        moveBar.indeterminate = true;
+        shell.busy = true;
+        const call = moving = rpc<{result : string; target : string; left : number}>(
+            'gameFiles.move', {folder : moveTo.input.value.trim(), confirm : true, ...P});
+        try {
+            const result = await call;
+            moving = null;
+            shell.busy = false;
+            notifyIfAway(which.name + ' moved', result.target);
+            shell.homeSeason = which.season;
+            shell.showHome();
+            shell.showToast(
+                result.left > 0
+                    ? `Moved. ${result.left} old ${result.left === 1 ? 'file' : 'files'} couldn't be removed.`
+                    : 'Moved to ' + result.target + '.');
+            return;
+        } catch (e) {
+            if (isCanceled(e) && kindOf(e) !== 'timeout')
+                showError('Move stopped. The game is still in its old folder.', true);
+            else
+                showError(messageOf(e));
+        } finally {
+            moving = null;
+            shell.busy = false;
+        }
+        show(moveProgress, false);
+        show(moveButton, true);
+        show(layout.back, true);
+        moveTo.input.disabled = false;
+        browseMove.disabled = false;
+        moveChanged();
+    }
+    moveButton.onclick = () => runMove();
+    moveCancel.onclick = () => {
+        moveCancel.disabled = true;
+        moveStage.textContent = 'Stopping';
+        moving?.cancel();
+    };
 
     async function download(choice: SteamSignIn) {
         if (downloading || shell.busy) return;
@@ -522,6 +698,11 @@ export function gameSetupView(fromSettings: boolean, startVerify = false,
         if (resume) steamEntryLabel.textContent = 'Resume the Steam download';
         target.input.value = resume ?? saved.defaultFolder;
         const initial = saved.gamePath.length > 0 ? saved.gamePath : resume ?? '';
+        if (startMove) {
+            moveNow.textContent = saved.gamePath ? 'Now in ' + saved.gamePath + '.' : 'Not installed.';
+            requestAnimationFrame(() => moveTo.input.focus());
+            return;
+        }
         if (initial) {
             setGame(initial);
             if (!fromSettings && saved.gamePath.length > 0) showFolder();
@@ -540,9 +721,11 @@ export function gameSetupView(fromSettings: boolean, startVerify = false,
         ready,
         dispose() {
             clearTimeout(checkTimer);
+            clearTimeout(moveTimer);
             checking?.cancel();
             downloading?.cancel();
             verifying?.cancel();
+            moving?.cancel();
             offs.forEach(off => off());
             steamModal.close();
             layout.dispose();

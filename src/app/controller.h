@@ -74,6 +74,7 @@ private:
     CancelSource closing_;
     std::atomic<bool> busy_{false}, quitting_{false};
     std::atomic<bool> task_{false};
+    std::atomic<bool> moving_{false};
 
     std::recursive_mutex sessionMutex_;
     std::unique_ptr<AccountClient> api_;

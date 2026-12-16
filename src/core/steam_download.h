@@ -43,6 +43,7 @@ public:
     std::function<void(const SteamPrompt&)> onPrompt;
     std::function<void(const SteamProgress&)> onProgress;
     std::function<void(const std::vector<std::vector<bool>>&)> onQrCode;
+    std::function<void(const std::string&)> onOutput;
 
     void Run(const std::optional<std::string>& username, const std::optional<std::string>& password,
              const fs::path& folder, bool remember, const CancelToken& cancel);
@@ -59,6 +60,7 @@ public:
         bool finished = false;
         std::optional<std::string> error, lastLine;
         std::optional<std::vector<std::wstring>> qr;
+        bool steam = false;
         std::optional<double> fraction;
         std::optional<std::string> file;
         std::vector<uint32_t> refused;
@@ -71,10 +73,20 @@ public:
     static constexpr const char* StallMessage =
         "Steam stopped sending the game files. Start the download again to resume.";
     static constexpr const char* WaitStallMessage = "Steam waited too long for the sign-in. Start the download again.";
-    static constexpr uint64_t ListStallMs = 5ull * 60 * 1000, StallIoBytes = 4ull * 1024 * 1024;
+    static constexpr uint64_t ListStallMs = 3ull * 60 * 1000, StallIoBytes = 4ull * 1024 * 1024;
     static constexpr const char* ListStallMessage =
         "Steam didn't send the game files list. Start the download again. If it stops here again, try again later or on another network.";
+    static constexpr int ListRetries = 2;
+    static constexpr const char* ListRetryStage = "Steam didn't answer. Trying again";
     static bool ListRuleOn();
+    bool RetryListStall(int done);
+    static uint32_t LoginId();
+    static std::vector<std::wstring> Arguments(const SteamJob& job, const std::optional<std::string>& username,
+                                               const fs::path& folder, bool remember, uint32_t loginId);
+    static constexpr uint64_t StartupMs = 10000;
+    static bool StartupFailure(uint32_t exitCode, bool error, bool finished, bool steam,
+                               const std::optional<std::string>& lastLine, uint64_t ranMs);
+    static std::string StartupMessage(uint32_t exitCode);
     std::function<void(const std::string&)> onLog;
     bool CheckStall(uint64_t io, uint64_t now);
     static bool StallStopOn();
@@ -89,6 +101,9 @@ private:
     int Parts() const;
     void Kill();
     void Pump(void* pipe);
+    void Output(const std::wstring& trimmed);
+    uint32_t RunOnce(const fs::path& exe, const std::vector<std::wstring>& arguments, const std::string& stage,
+                     const CancelToken& cancel, uint64_t& ranMs);
 
     std::mutex mutex_;
     State state_;
