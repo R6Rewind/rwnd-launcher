@@ -580,8 +580,9 @@ async function renderFirstRun(screen: string): Promise<boolean> {
     }
     case 'w1-whitenoise-player': {
         shell.busy = false;
-        await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
-                       {seasonSettings : SL_GAME, leaderboard : SAMPLE_LADDER});
+        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
+                                    {seasonSettings : SL_GAME, leaderboard : SAMPLE_LADDER});
+        home.previewSeason('whitenoise');
         return true;
     }
     case 'w2-whitenoise-owner': {

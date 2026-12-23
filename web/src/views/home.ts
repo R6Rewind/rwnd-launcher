@@ -178,7 +178,7 @@ const WN_SEASON: SeasonEntry = {
     access : false,
     installed : false,
     version : null,
-    canInstall : false
+    canInstall : true
 };
 const GLYPH_DOWNLOAD = '\uE896', GLYPH_LOCK = '\uE72E', GLYPH_SIGN_IN = '\uE77B', GLYPH_PLAY = '\uE768',
       GLYPH_DELETE = '\uE74D';
@@ -821,7 +821,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         const fromServer = list.find(s => s.id === WN_ID);
         const wn:
             SeasonEntry = {...(fromServer ?? WN_SEASON), installed : (fromServer?.installed ?? false) || installed};
-        wn.canInstall = wn.canInstall || early;
+        wn.canInstall = true;
+        if (!early) {
+            wn.access = false;
+            wn.open = false;
+        }
         const rest = list.filter(s => s.id !== WN_ID);
         const pb = rest.findIndex(isPb);
         return pb < 0 ? [...rest, wn ] : [...rest.slice(0, pb), wn, ...rest.slice(pb) ];

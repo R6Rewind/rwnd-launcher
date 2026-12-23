@@ -2476,9 +2476,6 @@ Json Controller::SeasonGamesJson() {
 Json Controller::SeasonCall(const std::string& method, const season_game::Target& t, const Json& p,
                             const CancelToken& cancel) {
     const std::string id = t.id;
-    if (id == season_game::WhiteNoise().id && !EarlySeasons() &&
-        (method == "steam.download" || method == "gameFiles.setSize"))
-        Throw(ErrorKind::InvalidOperation, "Not open yet.");
     static const std::set<std::string> waitForMove = {"steam.download", "gameFiles.setSize", "gameFiles.uninstall",
                                                       "gameFiles.verify", "gameSetup.finish"};
     if (moving_ && waitForMove.contains(method)) Throw(ErrorKind::InvalidOperation, "Wait for the move to finish.");
