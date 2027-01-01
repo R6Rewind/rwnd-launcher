@@ -1,6 +1,6 @@
 import {rpc, kindOf} from '../bridge';
 import {h, icon, show, tracked} from '../dom';
-import {avatar} from '../controls';
+import {avatar, stateCard} from '../controls';
 
 export interface LadderRow {
     position: number;
@@ -30,6 +30,11 @@ const SL_LADDER: [ string, number ][] = [
     [ 'Gold II', 2800 ],    [ 'Gold I', 3000 ],    [ 'Platinum III', 3200 ], [ 'Platinum II', 3600 ],
     [ 'Platinum I', 4000 ], [ 'Diamond', 4400 ],   [ 'Champions', 5000 ]
 ];
+const CLASSIC_RANKS = [
+    ...['Copper', 'Bronze', 'Silver', 'Gold'].flatMap(m => ['IV', 'III', 'II', 'I'].map(s => m + ' ' + s)),
+    'Platinum III', 'Platinum II', 'Platinum I', 'Diamond'
+];
+export const isClassic = (ladder: string|undefined) => ladder === 'parabellum';
 const PLACEMENT_MATCHES = 10, CHAMPION_MATCHES = 100;
 
 export function rankOf(row: {rank: string; rating : number; wins : number; losses : number}, ladder: string,
@@ -44,13 +49,14 @@ export function rankOf(row: {rank: string; rating : number; wins : number; losse
     return SL_LADDER[step][0];
 }
 
-export function rankBadge(rank: string, size: number, place = 0): HTMLElement {
-    const known = SL_LADDER.find(([ name ]) => name.toLowerCase() === rank.trim().toLowerCase());
+export function rankBadge(rank: string, size: number, place = 0, classic = false): HTMLElement {
+    const known = (classic ? CLASSIC_RANKS.map(n => [n, 0] as [string, number]) : SL_LADDER)
+                      .find(([ name ]) => name.toLowerCase() === rank.trim().toLowerCase());
     const box = h('div.rank-badge.skel', {style : {width : size + 'px', height : size + 'px'}});
     const champ = place > 0 && known?.[0] === 'Champions';
     const img = h('img', {
                     src : champ   ? 'ranks/champions-place.png'
-                          : known ? `ranks/${known[0].toLowerCase().replace(/ /g, '-')}.png`
+                          : known ? `ranks/${classic ? 'classic/' : ''}${known[0].toLowerCase().replace(/ /g, '-')}.png`
                                   : 'ranks/unranked.png',
                     alt : '',
                     draggable : false
@@ -85,28 +91,39 @@ export const skel = (width: string, height: number, radius = 6) =>
     h('div.skel', {style : {width, height : height + 'px', borderRadius : radius + 'px'}});
 
 const kd = (r: LadderRow) => r.kills === null || r.deaths === null ? '-'
-                             : r.deaths === 0                      ? String(r.kills)
-                                                                   : (r.kills / r.deaths).toFixed(2);
+                             : r.kills + r.deaths === 0            ? '-'
+                                                                   : (r.kills / Math.max(1, r.deaths)).toFixed(2);
 const winRate = (r: LadderRow) => r.wins + r.losses === 0 ? '-' : Math.round(100 * r.wins / (r.wins + r.losses)) + '%';
 export const ratingText = (rating: number) => Math.round(rating).toLocaleString('en-US');
 
 export function seasonLabel(season: string): string {
     const sl = /^SL(\d+)$/i.exec(season);
-    return sl ? 'S' + (Number(sl[1]) + 1) : season === 'S1' ? 'BETA' : season === '1' ? 'S1' : season;
+    const wn = /^WN(\d+)$/i.exec(season);
+    return sl                ? 'S' + (Number(sl[1]) + 1)
+           : wn              ? 'S' + (Number(wn[1]) + 2)
+           : season === 'S1' ? 'BETA'
+           : season === '1'  ? 'S1'
+                             : season;
 }
 
-let cached: {at: number; ladder : Ladder}|null = null;
-export function forgetLadder() { cached = null; }
-export async function loadLadder(force = false): Promise<Ladder> {
-    if (!force && cached && Date.now() - cached.at < 60_000) return cached.ladder;
-    const ladder = await rpc<Ladder>('leaderboard.top', {});
-    if (!ladder.loading) cached = {at : Date.now(), ladder};
+export type LadderSeason = 'shadowlegacy'|'whitenoise';
+const cached = new Map < LadderSeason, {
+    at: number;
+    ladder: Ladder
+}
+>();
+export function forgetLadder() { cached.clear(); }
+export async function loadLadder(season: LadderSeason): Promise<Ladder> {
+    const known = cached.get(season);
+    if (known && Date.now() - known.at < 60_000) return known.ladder;
+    const ladder = await rpc<Ladder>('leaderboard.top', {season});
+    if (!ladder.loading) cached.set(season, {at : Date.now(), ladder});
     return ladder;
 }
 
-export async function findRow(playerId: string,
+export async function findRow(season: LadderSeason, playerId: string,
                               name: string): Promise<{row : LadderRow | null; ladder : Ladder; place : number}> {
-    const top = await loadLadder();
+    const top = await loadLadder(season);
     if (top.loading || !Array.isArray(top.items)) return {row : null, ladder : top, place : 0};
     const ranked = (l: Ladder) => l.items.map(r => ({...r, rank : rankOf(r, l.ladder, l.season)}));
     const topRows = ranked(top);
@@ -117,7 +134,7 @@ export async function findRow(playerId: string,
     };
     const mine = top.items.find(r => r.playerId === playerId) ?? null;
     if (mine || top.loading || !name.trim()) return {row : mine, ladder : top, place : place(mine, top)};
-    const found = await rpc<Ladder>('leaderboard.top', {search : name});
+    const found = await rpc<Ladder>('leaderboard.top', {season, search : name});
     const row = found.items.find(r => r.playerId === playerId) ?? null;
     return {row, ladder : found, place : place(row, found)};
 }
@@ -126,19 +143,23 @@ export interface LeaderboardPage {
     el: HTMLElement;
     shown(visible: boolean): void;
     showSample(ladder: Ladder): void;
+    showSampleError(): void;
 }
 
-export function leaderboardPage(openWebsite: (path: string) => void, me: () => string | null): LeaderboardPage {
+export function leaderboardPage(openWebsite: (path: string) => void, me: () => string | null,
+                                season: () => LadderSeason): LeaderboardPage {
     const chip = h('div.chip.lb-chip', h('span', 'S2'));
     const full =
         h('button.link', {type : 'button'}, h('span', 'Full leaderboard'), icon('', 'chev')) as HTMLButtonElement;
     full.onclick = () => openWebsite('leaderboard');
     const podium = h('div.lb-podium');
     const table = h('div.glass.lb-table');
-    const message = h('div.body.note.hidden');
+    const message = h('div.hidden');
     const el = h('div.page.scroll.hidden', h('div.lb-head', h('div.title', 'Top 30'), chip, h('div.spacer'), full),
                  podium, table, message);
     let visible = false, loadedAt = 0, loading = false;
+    let loadedFor: LadderSeason|null = null;
+    let sampleError = false;
 
     function skeleton() {
         podium.replaceChildren(...[0, 1, 2].map(
@@ -161,22 +182,22 @@ export function leaderboardPage(openWebsite: (path: string) => void, me: () => s
     function render(data: Ladder) {
         const rows = data.items.slice(0, 30).map(r => ({...r, rank : rankOf(r, data.ladder, data.season)}));
         const places = rows.map(r => championPlace(r, rows));
-        chip.firstElementChild!.textContent = data.season ? seasonLabel(data.season) : 'S2';
+        if (data.season) chip.firstElementChild!.textContent = seasonLabel(data.season);
         if (rows.length === 0) {
             podium.replaceChildren();
             show(table, false);
-            message.textContent = 'No ranked players yet.';
+            message.replaceChildren(stateCard('\uE902', 'No ranked players yet', 'Play Ranked to be the first.'));
             show(message, true);
             return;
         }
         show(message, false);
-        const mine = me();
+        const mine = me(), classic = isClassic(data.ladder);
         podium.replaceChildren(...rows.slice(0, 3).map((r, i) => {
             const card = h('div.glass.lb-card' + (i === 0 ? '.first' : ''), h('div.lb-pos', '#' + r.position),
                            h('div.lb-card-mid', avatar(56, r.displayName, r.avatarUrl),
                              h('div.lb-card-who', h('div.strong.nowrap', r.displayName),
                                h('div.body.nowrap', r.level !== null ? 'Level ' + r.level : ''))),
-                           h('div.lb-card-rank', rankBadge(r.rank, 60, places[i]),
+                           h('div.lb-card-rank', rankBadge(r.rank, 60, places[i], classic),
                              h('div', h('div.strong.nowrap', rankLabel(r.rank, places[i])),
                                h('div.body', ratingText(r.rating) + ' · ' + r.wins + '-' + r.losses))));
             card.classList.toggle('me', r.playerId === mine);
@@ -186,7 +207,7 @@ export function leaderboardPage(openWebsite: (path: string) => void, me: () => s
             const row =
                 h('div.lb-row', h('span.lb-num', String(r.position)),
                   h('div.lb-player', avatar(30, r.displayName, r.avatarUrl), h('span.strong.nowrap', r.displayName)),
-                  h('div.lb-rank', rankBadge(r.rank, 32, places[j + 3]),
+                  h('div.lb-rank', rankBadge(r.rank, 32, places[j + 3], classic),
                     h('span.body.nowrap', rankLabel(r.rank, places[j + 3]))),
                   h('span.strong', ratingText(r.rating)), h('span.body', r.wins + '-' + r.losses),
                   h('span.body', winRate(r)), h('span.body', kd(r)));
@@ -197,25 +218,38 @@ export function leaderboardPage(openWebsite: (path: string) => void, me: () => s
     }
 
     async function load() {
+        const want = season();
+        if (loadedFor !== want && !sampleError && loadedFor !== null) loadedAt = 0;
         if (loading || (loadedAt && Date.now() - loadedAt < 60_000)) return;
         loading = true;
+        loadedFor = want;
+        if (!loadedAt) chip.firstElementChild!.textContent = seasonLabel(want === 'whitenoise' ? 'WN1' : 'SL1');
         if (!loadedAt) skeleton();
         try {
-            const data = await loadLadder();
-            if (data.loading) return;
+            const data = await loadLadder(want);
+            if (data.loading || sampleError) return;
             loadedAt = Date.now();
             render(data);
         } catch (e) {
             if (kindOf(e) === 'canceled') return;
-            if (!loadedAt) {
-                podium.replaceChildren();
-                show(table, false);
-                message.textContent = 'The leaderboard is unavailable right now.';
-                show(message, true);
-            }
+            if (!loadedAt) unavailable();
         } finally {
             loading = false;
         }
+        if (visible && season() !== want) void load();
+    }
+    function unavailable() {
+        podium.replaceChildren();
+        show(table, false);
+        message.replaceChildren(stateCard('\uE783', 'The leaderboard is unavailable right now',
+                                          'Check your connection, or try again in a moment.', {
+                                              label : 'Retry',
+                                              run : () => {
+                                                  forgetLadder();
+                                                  void load();
+                                              }
+                                          }));
+        show(message, true);
     }
 
     return {
@@ -227,6 +261,11 @@ export function leaderboardPage(openWebsite: (path: string) => void, me: () => s
         showSample(ladder) {
             loadedAt = Date.now();
             render(ladder);
+        },
+        showSampleError() {
+            sampleError = true;
+            loadedAt = 0;
+            unavailable();
         },
     };
 }

@@ -216,7 +216,7 @@ LoginSession AccountClient::PickupLogin(const std::string& verifier, const std::
 }
 
 std::string CallbackPage(const std::string& title, const std::string& body) {
-    return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>RWND SL</title><style>"
+    return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>RWND</title><style>"
            "body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0E1013;color:#E8E4DA;font:500 17px 'Segoe UI',sans-serif}"
            "main{border:1px solid #2A2E35;background:#171A1F;border-radius:8px;padding:40px 48px;text-align:center;max-width:420px}"
            "i{display:block;width:56px;height:6px;background:#F2A541;margin:0 auto 22px}h1{margin:0 0 10px;font-size:26px}p{margin:0;color:#9A9EA6}</style></head>"
@@ -288,11 +288,11 @@ void AnswerBrowser(SOCKET browser, const std::string& result) {
             "\r\nContent-Length: 0\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n";
     } else {
         bool ok = result == "ok";
-        std::string page = CallbackPage(ok                      ? "You're signed in"
-                                        : result == "cancelled" ? "Sign-in cancelled"
-                                                                : "Sign-in failed",
-                                        ok ? "Head back to RWND SL. You can close this tab."
-                                           : "Return to the launcher and try again.");
+        std::string page =
+            CallbackPage(ok                      ? "You're signed in"
+                         : result == "cancelled" ? "Sign-in cancelled"
+                                                 : "Sign-in failed",
+                         ok ? "Head back to RWND. You can close this tab." : "Return to the launcher and try again.");
         answer = std::string("HTTP/1.1 ") + (ok ? "200 OK" : "400 Bad Request") +
                  "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + std::to_string(page.size()) +
                  "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + page;
@@ -497,8 +497,8 @@ Json AccountClient::PendingPoll(const LoginSession& session, const CancelToken& 
     return nullptr;
 }
 
-Json AccountClient::Presence(const CancelToken& cancel) {
-    Json feed = GetJson("presence", cancel);
+Json AccountClient::Presence(const CancelToken& cancel, const std::string& season) {
+    Json feed = GetJson(season == "whitenoise" ? ResolveUrl(WhiteNoiseApiBase(), "presence") : "presence", cancel);
     Json out = {{"onlinePlayers", 0}, {"players", Json::array()}};
     if (!feed.is_object()) return out;
     out["onlinePlayers"] = GetInt(feed, "onlinePlayers").value_or(0);
@@ -635,6 +635,12 @@ std::string AccountClient::ShadowLegacyApiBase() const {
     return "https://rwnd.gg/sl/api/";
 }
 
+std::string AccountClient::WhiteNoiseApiBase() const {
+    std::string base = apiBaseUrl_;
+    if (base.size() >= 5 && base.ends_with("/api/")) return ResolveUrl(base, "../wn/api/");
+    return "https://rwnd.gg/wn/api/";
+}
+
 static std::string ShortText(const Json& j, std::string_view name, size_t max) {
     std::string value = GetString(j, name).value_or("");
     for (char& c : value)
@@ -652,9 +658,9 @@ static Json HttpsPicture(const Json& j, std::string_view name) {
     return *value;
 }
 
-Json AccountClient::RecentMatches(const Guid& playerId, const CancelToken& cancel) {
+Json AccountClient::RecentMatches(const Guid& playerId, const CancelToken& cancel, const std::string& season) {
     HttpRequest request;
-    request.url = ResolveUrl(ShadowLegacyApiBase(), "players/" + playerId.D() + "/matches?page=1");
+    request.url = ResolveUrl(SeasonApiBase(season), "players/" + playerId.D() + "/matches?page=1");
     request.timeoutMs = 10000;
     HttpResponse response = http_->Send(request, cancel);
     if (!response.IsSuccess()) ThrowStatus(response.status);
@@ -684,13 +690,13 @@ Json AccountClient::RecentMatches(const Guid& playerId, const CancelToken& cance
     return items;
 }
 
-Json AccountClient::Leaderboard(const std::string& search, const CancelToken& cancel) {
+Json AccountClient::Leaderboard(const std::string& search, const CancelToken& cancel, const std::string& season) {
     std::string query = "leaderboard/details?page=1";
     std::string term = Trim(search);
     if (term.size() > 64) term.resize(64);
     if (!term.empty()) query += "&search=" + EscapeDataString(term);
     HttpRequest request;
-    request.url = ResolveUrl(ShadowLegacyApiBase(), query);
+    request.url = ResolveUrl(SeasonApiBase(season), query);
     request.timeoutMs = 15000;
     HttpResponse response = http_->Send(request, cancel);
     if (!response.IsSuccess()) ThrowStatus(response.status);

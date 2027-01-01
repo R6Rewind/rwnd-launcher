@@ -1,7 +1,7 @@
 import {on, rpc, kindOf, messageOf, RpcError} from './bridge';
-import {$, show, svg} from './dom';
+import {$, closeModal, openModal, show, svg} from './dom';
 import {rBlock} from './brand';
-import {Progress} from './controls';
+import {Progress, tooltip} from './controls';
 import {setVisible} from './backdrop';
 
 export interface AppInfo {
@@ -28,6 +28,22 @@ export interface View {
     dispose?(): void;
 }
 
+export interface Tracker {
+    on: boolean;
+    key: string;
+    defaultKey: string;
+    hold: boolean;
+    size: number;
+    tip: boolean;
+}
+export const TRACKER_OFF: Tracker = {
+    on : false,
+    key : 'Shift+F3',
+    defaultKey : 'Shift+F3',
+    hold : false,
+    size : 100,
+    tip : true
+};
 export interface Account {
     playerId: string;
     displayName: string;
@@ -54,6 +70,7 @@ export interface Snapshot {
         steamDownloadFolder : string | null;
         downloadSize?: 'full' | 'medium' | 'small';
         overlayKey?: string;
+        tracker?: Tracker;
         mouseMultiplier?: number | null;
         fpsLimit?: number | null;
         windowMode?: number | null;
@@ -150,6 +167,9 @@ class Shell {
         $('#overlay-mark').append(svg(rBlock()));
         $('#overlay-progress').replaceWith(this.overlayProgress.el);
         this.overlayProgress.el.id = 'overlay-progress';
+        tooltip($('#minimize'), 'Minimize');
+        tooltip($('#maximize'), () => $('#root').classList.contains('maximized') ? 'Restore' : 'Maximize');
+        tooltip($('#close'), 'Close');
         $('#minimize').onclick = () => rpc('window.minimize');
         $('#maximize').onclick = () => rpc('window.toggleMaximize');
         $('#close').onclick = () => rpc('window.close');
@@ -189,7 +209,7 @@ class Shell {
     private setMaximized(maximized: boolean) {
         $('#root').classList.toggle('maximized', maximized);
         $('#maximize').textContent = maximized ? '' : '';
-        $('#maximize').title = maximized ? 'Restore' : 'Maximize';
+        $('#maximize').setAttribute('aria-label', maximized ? 'Restore' : 'Maximize');
     }
 
     show(view: View) {
@@ -293,7 +313,7 @@ class Shell {
             setTimeout(() => this.showUpdatePrompt(), 30_000);
             return;
         }
-        this.showOverlay('Update available', `RWND SL v${release.version} is ready.`);
+        this.showOverlay('Update available', `RWND v${release.version} is ready.`);
         show(this.overlayProgress.el, false);
         show($('#update-actions'), true);
         const snapshot = await rpc<Snapshot>('session.snapshot').catch(() => null);
@@ -301,13 +321,23 @@ class Shell {
         ($('#download-update') as HTMLButtonElement).disabled = gameRunning;
         $('#update-hint').textContent = gameRunning ? 'Close the game first. Updating restarts the launcher.'
                                                     : "Takes about a minute. The launcher restarts when it's done.";
+        if (!gameRunning && !$('#overlay').classList.contains('hidden')) $('#download-update').focus();
     }
 
     previewUpdatePrompt(release: Release) {
-        this.showOverlay('Update available', `RWND SL v${release.version} is ready.`);
+        this.showOverlay('Update available', `RWND v${release.version} is ready.`);
         show(this.overlayProgress.el, false);
         show($('#update-actions'), true);
         $('#update-hint').textContent = "Takes about a minute. The launcher restarts when it's done.";
+    }
+
+    previewUpdating(percent: number) {
+        this.showOverlay('Updating to v1.3.1', `Downloading... ${percent}%`);
+        show($('#update-actions'), false);
+        show($('#unreachable-actions'), false);
+        show(this.overlayProgress.el, true);
+        this.overlayProgress.indeterminate = false;
+        this.overlayProgress.value = percent;
     }
 
     async update(): Promise<boolean> {
@@ -325,7 +355,7 @@ class Shell {
         show($('#unreachable-actions'), false);
         show(this.overlayProgress.el, true);
         this.overlayProgress.indeterminate = true;
-        this.showOverlay('Checking for updates', 'RWND SL v' + this.info.version);
+        this.showOverlay('Checking for updates', 'RWND v' + this.info.version);
         let downloading = false, stalled = false;
         const offDownloading = on('update.downloading', (r: Release) => {
             downloading = true;
@@ -360,7 +390,7 @@ class Shell {
             clearTimeout(watchdog);
             offDownloading();
             offProgress();
-            show($('#overlay'), false);
+            this.hideOverlay();
             this.overlayProgress.indeterminate = true;
             this.updating = false;
         }
@@ -387,9 +417,17 @@ class Shell {
     showOverlay(title: string, text: string) {
         $('#overlay-title').textContent = title;
         $('#overlay-text').textContent = text;
+        const open = !$('#overlay').classList.contains('hidden');
         show($('#overlay'), true);
+        if (!open)
+            openModal($('#overlay'), () => {
+                if (!$('#update-actions').classList.contains('hidden')) this.hideOverlay();
+            });
     }
-    hideOverlay() { show($('#overlay'), false); }
+    hideOverlay() {
+        show($('#overlay'), false);
+        closeModal($('#overlay'));
+    }
 
     showToast(message: string, action?: {label: string; run : () => void}) {
         $('#toast-text').textContent = message;

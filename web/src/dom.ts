@@ -49,6 +49,68 @@ export const icon = (glyph: string, cls = '') => h('span.icon' + (cls ? '.' + cl
 
 export const tracked = (text: string) => [...text].map(c => c === ' ' ? ' ' : c).join(' ');
 
+interface Modal {
+    el: HTMLElement;
+    escape: (() => void)|null;
+    back: HTMLElement|null
+}
+const modals: Modal[] = [];
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex="0"]';
+export const focusables = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    e => e.offsetParent !== null && e.tabIndex >= 0);
+const topModal = () => {
+    while (modals.length &&
+           (!modals[modals.length - 1].el.isConnected || modals[modals.length - 1].el.classList.contains('hidden')))
+        modals.pop();
+    return modals[modals.length - 1] ?? null;
+};
+export const modalOpen = () => topModal() !== null;
+export function openModal(el: HTMLElement, escape: (() => void)|null) {
+    const at = modals.findIndex(m => m.el === el);
+    const back = at >= 0 ? modals[at].back : document.activeElement as HTMLElement | null;
+    if (at >= 0) modals.splice(at, 1);
+    modals.push({el, escape, back : back && back !== document.body ? back : null});
+}
+export function closeModal(el: HTMLElement) {
+    const at = modals.findIndex(m => m.el === el);
+    if (at < 0) return;
+    const [modal] = modals.splice(at, 1);
+    if (modal.back?.isConnected && modal.back.offsetParent !== null) modal.back.focus({preventScroll : true});
+}
+document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' && e.key !== 'Tab') return;
+    const modal = topModal();
+    if (!modal) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        modal.escape?.();
+        return;
+    }
+    const list = focusables(modal.el);
+    if (list.length === 0) {
+        e.preventDefault();
+        return;
+    }
+    const now = document.activeElement as HTMLElement, first = list[0], last = list[list.length - 1];
+    if (!modal.el.contains(now)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && now === first) {
+        e.preventDefault();
+        last.focus();
+    } else if (!e.shiftKey && now === last) {
+        e.preventDefault();
+        first.focus();
+    }
+}, true);
+
+export function textCut(el: HTMLElement): boolean {
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return text.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.02;
+}
+
 export const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 export const $ = <T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = document) =>

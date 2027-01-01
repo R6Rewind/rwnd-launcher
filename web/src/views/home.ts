@@ -1,13 +1,25 @@
 import {on, rpc, isCanceled, kindOf, messageOf, RpcError} from '../bridge';
-import {h, icon, show, svg, tracked} from '../dom';
+import {closeModal, h, icon, modalOpen, openModal, show, svg, tracked, textCut} from '../dom';
 import {rBlock} from '../brand';
 import {AmbientBackdrop, MediaBackdrop, Snow} from '../backdrop';
-import {avatar, CheckBox, Progress, textBox, Toggle, tooltip} from '../controls';
+import {
+    avatar,
+    CheckBox,
+    KeyCapture,
+    Progress,
+    settingRow as setting,
+    settingRule as rule,
+    stateCard,
+    textBox,
+    Toggle,
+    tooltip
+} from '../controls';
 import {
     shell,
     gameOf,
     PARA_BELLUM,
     seasonParam,
+    TRACKER_OFF,
     type Account,
     type GameTarget,
     type Release,
@@ -20,8 +32,10 @@ import {messagesView, type ChatMessage, type ChatState} from './messages';
 import {confirmDialog} from './dialogs';
 import {uninstallPicker, type UninstallList} from './uninstallPick';
 import {openLegal} from './legal';
+import {addonsPage} from './addons';
 import {
     findRow,
+    isClassic,
     leaderboardPage,
     rankBadge,
     rankOf,
@@ -29,7 +43,8 @@ import {
     seasonLabel,
     skel,
     type Ladder,
-    type LadderRow
+    type LadderRow,
+    type LadderSeason
 } from './leaderboard';
 
 const REPAIR_MESSAGE = 'Game files need a repair.';
@@ -48,6 +63,14 @@ const RUNTIME_MESSAGES = new Map < string, {
     [
         'Windows is missing Visual C++ files the game needs. Install them, then press Play.',
         {runtime : 'vcredist', label : 'Get Visual C++'}
+    ],
+    [
+        'Windows is missing Visual C++ 2012 files the game needs. Install the x64 version, then press Play.',
+        {runtime : 'vcredist2012', label : 'Get Visual C++ 2012'}
+    ],
+    [
+        'Windows is missing Visual C++ 2010 files the game needs. Install the x64 version, then press Play.',
+        {runtime : 'vcredist2010', label : 'Get Visual C++ 2010'}
     ],
 ]);
 const RUNTIME_OTHER_MESSAGE = 'Windows is missing a file the game needs.';
@@ -145,6 +168,10 @@ export interface SeasonEntry {
 }
 
 const PB_ID = 'parabellum', SL_ID = 'shadowlegacy', PB_RAN = 'Nov 2026';
+const SL_RAN = 'Dec 2026';
+const ranOf = (s: {id: string; current : boolean}) => s.id === PB_ID || s.current ? PB_RAN
+                                                      : s.id === SL_ID            ? SL_RAN
+                                                                                  : '';
 const CURRENT_SEASON: SeasonEntry = {
     id : PB_ID,
     name : 'Para Bellum',
@@ -199,10 +226,41 @@ const motdSeenBefore = (() => {
     }
 })();
 
+const stored = (key: string) => {
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
+};
+const store = (key: string, value: string) => {
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+    }
+};
+const LAST_PLAYED = 'rwnd.season.played';
+const SEASON_SEEN = 'rwnd.season.seen';
+const WN_OPEN_FOR = 'rwnd.season.open.whitenoise';
+const wnOpenFor = (): string[] => {
+    try {
+        const ids = JSON.parse(stored(WN_OPEN_FOR) ?? '[]');
+        return Array.isArray(ids) ? ids : [];
+    } catch {
+        return [];
+    }
+};
+const wnWasOpen = (id: string|null) => !!id && wnOpenFor().includes(id);
+function rememberWnOpen(id: string, open: boolean) {
+    if (wnWasOpen(id) !== open)
+        store(WN_OPEN_FOR, JSON.stringify([...wnOpenFor().filter(x => x !== id), ...(open ? [ id ] : []) ].slice(-16)));
+}
+
 export interface HomeView extends View {
     showSample(profile: Profile, news: Announcement[], friends: FriendList, presence: PresenceFeed): void;
     openAccountMenu(): Promise<void>;
     openSettings(): void;
+    openAddons(): void;
     previewOutbreakSteam(): void;
     previewOutbreakProgress(): void;
     previewGear(hover: boolean): void;
@@ -222,6 +280,14 @@ export interface HomeView extends View {
     previewExtras(extras: HomeExtras): void;
     previewMotd(motd: Motd): void;
     previewBlockedOpen(): void;
+    previewAccount(change: Partial<Account>, stopArmed?: boolean): void;
+    previewNews(state: 'sample'|'empty'|'error'): void;
+    previewSearch(text: string, results: Person[]): void;
+    previewSocialTab(online: boolean, requestsOpen?: boolean): void;
+    previewGearInvalid(): void;
+    previewUninstallGame(name: string, text: string): void;
+    previewLeaderboardError(): void;
+    previewMessagesPage(): void;
     ready: Promise<void>;
 }
 
@@ -257,7 +323,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const accountAvatarHost = h('div');
     const markSmall = h('div.mark');
     markSmall.append(svg(rBlock()));
-    const brandSub = h('div.sub', 'Shadow Legacy');
+    const brandSub = h('div.sub', '\u00a0');
     const switcher = h('button.row-button.switcher.no-drag', {type : 'button'}, markSmall,
                        h('div.brand', h('div.rwnd', 'RWND'), brandSub),
                        h('div', {style : {display : 'flex', alignItems : 'center'}}, accountAvatarHost,
@@ -267,7 +333,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const nav = (glyph: string, label: string) =>
         h('button.nav-item', {type : 'button'}, icon(glyph), h('span.label', label)) as HTMLButtonElement;
     const navHome = nav('', 'Home'), navNews = nav('', 'News'), navLeaderboard = nav('', 'Leaderboard'),
-          navSettings = nav('', 'Settings');
+          navAddons = nav('\uEA86', 'Addons'), navSettings = nav('', 'Settings');
     const messages = messagesView(() => {
         if (friends) renderSocial();
     });
@@ -279,13 +345,13 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const devAccountList = h('div.account-list');
     const devAddAccount = h('button.chrome-button.small', {type : 'button'}, '\uE710') as HTMLButtonElement;
     tooltip(devAddAccount, 'Add an account');
-    const devAccountsSection = h('div.hidden', h('div.separator', {style : {margin : '10px 4px 14px'}}),
+    const devAccountsSection = h('div.dev-section.hidden', h('div.separator', {style : {margin : '10px 4px 14px'}}),
                                  h('div.accounts-head', h('div.body', 'Accounts'), devAddAccount),
                                  h('div.dev-accounts.scroll', devAccountList));
     const left = h('div.left', h('div.sheen'),
                    h('div.left-dock', switcher, h('div.separator', {style : {margin : '10px 4px 12px'}}),
-                     h('div', navHome, navNews, navMessages, navLeaderboard, navSettings), seasonsSection,
-                     devAccountsSection, h('div.version-label.body', 'RWND SL v' + shell.info.version)));
+                     h('div', navHome, navNews, navMessages, navLeaderboard, navAddons, navSettings), seasonsSection,
+                     devAccountsSection, h('div.version-label.body', 'RWND v' + shell.info.version)));
 
     const tabGeneral = h('button.tab', {type : 'button'}, h('span', 'General'), h('div.bar')) as HTMLButtonElement;
     const tabNews = h('button.tab', {type : 'button'}, h('span', 'News'), h('div.bar')) as HTMLButtonElement;
@@ -296,6 +362,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     featureMark.append(svg(rBlock()));
     const featureOnline = h('span.strong');
     const featureFaces = h('div.faces');
+    const featureFriends = h('div.online.hidden', icon('\uE716'), featureOnline, featureFaces);
     const playIcon = icon('');
     const playLabel = h('span', tracked('PLAY'));
     const playButton = h('button.btn.primary.play', {type : 'button'}, playIcon, playLabel) as HTMLButtonElement;
@@ -317,7 +384,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         h('button.servers-box', {type : 'button'}, serversValue, icon('\uE70D', 'servers-chev')) as HTMLButtonElement;
     const serversList = h('div.servers-list.glass-strong.hidden');
     const servers = h('div.servers.hidden', h('span.eyebrow', tracked('SERVERS')), serversButton, serversList);
-    const heroTitle = h('div.display', 'SHADOW LEGACY');
+    const heroTitle = h('div.display', '\u00a0');
     const heroTagline = h('div.body.tagline', 'Queue Quick Play and Ranked on RWND.');
     const motdText = h('div.motd-text.nowrap');
     const motdIcon = icon(GLYPH_INFO, 'motd-icon');
@@ -327,13 +394,12 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     tooltip(motdClose, 'Hide');
     tooltip(motdText, () => motd?.text ?? null);
     const motdBar = h('div.glass.motd.hidden', motdIcon, motdText, motdLink, motdClose);
-    const featured =
-        h('div.featured', h('div.shadow'), h('div.clip', media.el, snow.el), h('div.fade-x'), h('div.fade-y'),
-          h('div.edge-line'), featureMark, h('div.online', icon(''), featureOnline, featureFaces),
-          h('div.hero', heroTitle, heroTagline,
-            h('div.play-row', h('div.play-group', playButton, gearButton, pbUninstall),
-              h('div.launch-info', launchTitle, launchProgress.el, launchDetail, outbreakLine))),
-          servers);
+    const featured = h('div.featured', h('div.shadow'), h('div.clip', media.el, snow.el), h('div.fade-x'),
+                       h('div.fade-y'), h('div.edge-line'), featureMark, featureFriends,
+                       h('div.hero', heroTitle, heroTagline,
+                         h('div.play-row', h('div.play-group', playButton, gearButton, pbUninstall),
+                           h('div.launch-info', launchTitle, launchProgress.el, launchDetail, outbreakLine))),
+                       servers);
 
     const seasonTitle = h('div.title', 'Your season');
     const seasonChipText = h('span');
@@ -350,14 +416,26 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const recentChev = icon('\uE70D', 'chev');
     const recentButton = h('button.link.recent-button.hidden', {type : 'button'}, h('span', 'Recent matches'),
                            recentChev) as HTMLButtonElement;
-    let recentOpen = false;
+    let recentOpen = false, recentChosen = false;
     const recentList = h('div.glass.recent.hidden');
+    const openRecent = (open: boolean, byHand: boolean) => {
+        recentOpen = open;
+        recentButton.classList.toggle('open', open);
+        recentButton.setAttribute('aria-expanded', String(open));
+        show(recentList, open && recentList.childElementCount > 0);
+        generalPage.classList.toggle('no-bar', !open || !byHand);
+        if (!open) generalPage.scrollTop = 0;
+    };
     recentButton.onclick = () => {
-        recentOpen = !recentOpen;
-        recentButton.classList.toggle('open', recentOpen);
-        show(recentList, recentOpen && recentList.childElementCount > 0);
-        generalPage.classList.toggle('no-bar', !recentOpen);
-        if (!recentOpen) generalPage.scrollTop = 0;
+        recentChosen = true;
+        openRecent(!recentOpen, true);
+    };
+    const fitRecent = () => {
+        const rows = recentList.childElementCount;
+        if (recentChosen || !rows || !generalPage.clientHeight) return;
+        const used =
+            statsRow.getBoundingClientRect().bottom - generalPage.getBoundingClientRect().top + generalPage.scrollTop;
+        openRecent(used + 12 + rows * 41 + 14 + 24 <= generalPage.clientHeight, false);
     };
     rank.value.classList.add('nowrap');
     const rankIconHost = h('div.rank-icon');
@@ -366,7 +444,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const fitText = (el: HTMLElement, min: number) => {
         el.style.fontSize = '';
         let size = parseFloat(getComputedStyle(el).fontSize);
-        while (el.scrollWidth > el.clientWidth + 0.5 && size > min) {
+        while (textCut(el) && size > min) {
             size -= 0.5;
             el.style.fontSize = size + 'px';
         }
@@ -379,14 +457,18 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         }
     };
     new ResizeObserver(fitRank).observe(rank.card);
+    const statsRow = h('div.stats', rank.card, rating.card, record.card, kd.card, level.card);
     const generalPage =
         h('div.page.scroll.no-bar', motdBar, featured,
           h('div.season-head', seasonFace, seasonTitle, seasonChip, h('div.spacer'), recentButton, leaderboardLink),
-          h('div.stats', rank.card, rating.card, record.card, kd.card, level.card), recentList);
-    const newsList = h('div');
+          statsRow, recentList);
+    new ResizeObserver(fitRecent).observe(generalPage);
+    const newsList = h('div.news-list');
     const newsPage = h('div.page.scroll.hidden', newsList);
 
-    const instancesText = h('div.body.nowrap');
+    const instancesText = h('div.body.nowrap.path-line');
+    tooltip(instancesText, () => instancesText.textContent);
+    const verifyHint = h('div.body');
     const messageToggle = new Toggle(() => saveToggles());
     const vulkanToggle = new Toggle(on => { void saveVulkan(on); });
     const friendToggle = new Toggle(() => saveToggles()), updateToggle = new Toggle(() => saveToggles()),
@@ -408,12 +490,13 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         return {box : h('div.textbox.select-box', select), select};
     };
     const windowModeBox = selectBox(), resolutionBox = selectBox();
-    const overlayKeyButton = h('button.btn.glass.key-capture', {type : 'button'}, 'Shift+F2') as HTMLButtonElement;
-    const overlayKeyReset =
-        h('button.btn.glass', {type : 'button', style : {marginLeft : '8px'}}, icon('')) as HTMLButtonElement;
-    tooltip(overlayKeyReset, 'Back to Shift+F2');
-    (overlayKeyReset.firstElementChild as HTMLElement).style.margin = '0';
-    const overlayKeyHint = h('div.body', 'Opens the in-game overlay.');
+    const overlayKey = new KeyCapture({
+        label : 'Overlay key',
+        hint : () => 'Opens the in-game overlay.',
+        fallback : () => 'Shift+F2',
+        current : () => snapshot?.prefs.overlayKey ?? 'Shift+F2',
+        save : async key => { snapshot = await rpc<Snapshot>('prefs.update', {overlayKey : key ?? 'Shift+F2'}); }
+    });
     const startupText = h('div.body', 'Open RWND quietly in the tray when you sign in to Windows.');
     const versionText = h('div.strong');
     const updateText = h('div.body');
@@ -427,48 +510,55 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     openTerms.onclick = () => { void openLegal('terms'); };
     openPrivacy.onclick = () => { void openLegal('privacy'); };
     const verifyGame = glassButton('Verify');
-    const uninstallGameDialog = confirmDialog(
-        {eyebrow : 'GAME FILES', glyph : '\uE74D', title : 'Uninstall game files?', text : '', ok : 'Uninstall'});
+    const uninstallGameDialog = confirmDialog({
+        eyebrow : 'GAME FILES',
+        glyph : '\uE74D',
+        title : 'Uninstall game files?',
+        text : '',
+        ok : 'Uninstall',
+        danger : true
+    });
     uninstall.style.color = 'var(--bad)';
-    const setting = (title: string|HTMLElement, detail: HTMLElement|string, action: HTMLElement, extra?: HTMLElement,
-                     tall = false) => h('div.setting' + (tall ? '.tall' : ''),
-                                        h('div.text', typeof title === 'string' ? h('div.strong', title) : title,
-                                          typeof detail === 'string' ? h('div.body', detail) : detail, extra ?? null),
-                                        action);
-    const rule = () => h('div.setting-rule');
+    const settingsBlock = (label: string, ...rows: HTMLElement[]) =>
+        h('div.settings-block', h('span.eyebrow', tracked(label)), h('div.glass.settings-group', ...rows));
     uninstallRow.append(rule(), setting('Uninstall', 'Pick games or the launcher to remove.', uninstall));
     const settingsPage = h(
         'div.page.scroll.hidden',
-        h('div.settings', h('span.eyebrow', tracked('GAME')),
-          h('div.glass.settings-group', setting('Verify game files', 'Fixes damaged or missing files.', verifyGame),
-            rule(), setting('Account game copies', instancesText, openInstances), rule(),
-            setting('Overlay key', overlayKeyHint,
-                    h('div', {style : {display : 'flex', alignItems : 'center'}}, overlayKeyButton, overlayKeyReset))),
-          h('span.eyebrow.later', tracked('NOTIFICATIONS')),
-          h('div.glass.settings-group',
-            setting('Friend requests', 'Show a Windows notification when someone sends you a friend request.',
-                    friendToggle.el),
-            rule(), setting('Messages', 'Show a Windows notification for new messages.', messageToggle.el), rule(),
-            setting('Launcher updates', 'Show a Windows notification when a new launcher version is ready.',
-                    updateToggle.el),
-            rule(),
-            setting('Keep running in the tray',
-                    'Closing the window keeps RWND in the notification area so notifications still reach you.',
-                    trayToggle.el),
-            rule(), setting('Start with Windows', startupText, startupToggle.el)),
-          h('span.eyebrow.later', tracked('LAUNCHER')),
-          h('div.glass.settings-group', setting(versionText, updateText, updateButton), rule(),
-            setting('Install location', installText, openInstall), uninstallRow),
-          h('span.eyebrow.later', tracked('LEGAL')),
-          h('div.glass.settings-group', setting('Terms of Service', 'The rules for using RWND.', openTerms), rule(),
-            setting('Privacy Policy', 'What RWND collects and why.', openPrivacy))));
+        h('div.settings',
+          settingsBlock(
+              'GAME', setting('Verify game files', verifyHint, verifyGame), rule(),
+              setting(
+                  'Account game copies',
+                  'Each account plays from its own copy. It is linked to your game files, so it takes almost no extra space.',
+                  openInstances, instancesText),
+              rule(), setting('Overlay key', overlayKey.hint, overlayKey.el)),
+          settingsBlock(
+              'NOTIFICATIONS',
+              setting('Friend requests', 'Show a Windows notification when someone sends you a friend request.',
+                      friendToggle.el),
+              rule(), setting('Messages', 'Show a Windows notification for new messages.', messageToggle.el), rule(),
+              setting('Launcher updates', 'Show a Windows notification when a new launcher version is ready.',
+                      updateToggle.el),
+              rule(),
+              setting('Keep running in the tray',
+                      'Closing the window keeps RWND in the notification area so notifications still reach you.',
+                      trayToggle.el),
+              rule(), setting('Start with Windows', startupText, startupToggle.el)),
+          settingsBlock('LAUNCHER', setting(versionText, updateText, updateButton), rule(),
+                        setting('Install location', installText, openInstall), uninstallRow),
+          settingsBlock('LEGAL', setting('Terms of Service', 'The rules for using RWND.', openTerms), rule(),
+                        setting('Privacy Policy', 'What RWND collects and why.', openPrivacy))));
     const messagesPage = messages.page;
-    const board = leaderboardPage(path => { void openWebsite(path); }, () => selected());
+    const board = leaderboardPage(path => { void openWebsite(path); }, () => selected(), () => ladderSeason());
     const leaderboardPageEl = board.el;
+    const addons = addonsPage(() => snapshot?.prefs.tracker ?? TRACKER_OFF,
+                              async tracker => { snapshot = await rpc<Snapshot>('prefs.update', {tracker}); });
+    const addonsPageEl = addons.el;
     const center = h('div.center', h('div', {style : {display : 'grid'}}, tabBar, settingsHeading), generalPage,
-                     newsPage, settingsPage, messagesPage, leaderboardPageEl);
+                     newsPage, settingsPage, messagesPage, leaderboardPageEl, addonsPageEl);
     settingsHeading.style.gridArea = tabBar.style.gridArea = '1 / 1';
-    for (const p of [generalPage, newsPage, settingsPage, messagesPage, leaderboardPageEl]) p.style.gridArea = '2 / 1';
+    for (const p of [generalPage, newsPage, settingsPage, messagesPage, leaderboardPageEl, addonsPageEl])
+        p.style.gridArea = '2 / 1';
 
     const friendsTab = h('button.tab', {type : 'button'}, h('span', 'Friends'), h('div.bar')) as HTMLButtonElement;
     const onlineTab = h('button.tab', {type : 'button'}, h('span', 'Online now'), h('div.bar')) as HTMLButtonElement;
@@ -510,23 +600,30 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     const uninstallItem = gearItem('\uE74D', 'Uninstall game files');
     uninstallItem.classList.add('danger-item');
     const gearClose =
-        h('button.chrome-button.ob-close', {type : 'button', title : 'Close'}, '\uE8BB') as HTMLButtonElement;
+        h('button.chrome-button.ob-close', {type : 'button', 'aria-label' : 'Close'}, '\uE8BB') as HTMLButtonElement;
     const gearTitle = h('span.eyebrow.accent', tracked('GAME FILES'));
     const gearMenu = h(
         'div.ob-modal.hidden',
-        h('div.ob-dialog.glass-strong.gear-panel', gearClose, gearTitle, sizeItem, h('div.sep'), verifyItem,
-          openGameItem, changeGameItem, moveGameItem, uninstallItem, h('div.sep'), h('span.eyebrow', tracked('MOUSE')),
-          h('div.gear-mouse',
-            h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Sensitivity multiplier'), mouseHint),
-            mouse.box, mouseReset),
-          h('div.sep'), h('span.eyebrow', tracked('DISPLAY')),
-          h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Window mode')),
-            windowModeBox.box),
-          h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Resolution')),
-            resolutionBox.box),
-          h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'FPS limit'), fpsHint),
-            fps.box, fpsToggle.el),
-          vulkanRow));
+        h('div.ob-dialog.glass-strong.gear-panel', gearClose, gearTitle,
+          h('div.gear-body.scroll', sizeItem, h('div.sep'), verifyItem, openGameItem, changeGameItem, moveGameItem,
+            uninstallItem, h('div.sep'), h('span.eyebrow', tracked('MOUSE')),
+            h('div.gear-mouse',
+              h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Sensitivity multiplier'), mouseHint),
+              mouse.box, mouseReset),
+            h('div.sep'), h('span.eyebrow', tracked('DISPLAY')),
+            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Window mode')),
+              windowModeBox.box),
+            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'Resolution')),
+              resolutionBox.box),
+            h('div.gear-mouse', h('div', {style : {flex : '1', minWidth : '0'}}, h('div.strong', 'FPS limit'), fpsHint),
+              fps.box, fpsToggle.el),
+            vulkanRow)));
+    fpsToggle.el.setAttribute('aria-label', 'FPS limit');
+    vulkanToggle.el.setAttribute('aria-label', 'Vulkan');
+    mouse.input.setAttribute('aria-label', 'Sensitivity multiplier');
+    fps.input.setAttribute('aria-label', 'FPS limit');
+    windowModeBox.select.setAttribute('aria-label', 'Window mode');
+    resolutionBox.select.setAttribute('aria-label', 'Resolution');
     const steamDialog = outbreakDialog(choice => updateOutbreak(choice), () => outbreakCall?.cancel());
     const graphicsDialog = confirmDialog({
         eyebrow : 'GRAPHICS',
@@ -534,7 +631,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         title : 'Use Vulkan?',
         text : 'Normal is DirectX 11. You can change this later in the gear menu.',
         ok : 'Normal',
-        cancel : 'Vulkan'
+        cancel : 'Vulkan',
+        dismiss : 'ok'
     });
     const voteDialog = confirmDialog(
         {eyebrow : 'SEASON VOTE', glyph : '\uE73E', title : '', text : '', ok : 'Open vote', cancel : 'Later'});
@@ -553,7 +651,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     });
     const el = h('div', {style : {position : 'absolute', inset : '0'}}, ambient.el, h('div.home', left, center, right),
                  menuCatcher, menu, gearMenu, steamDialog.el, voteDialog.el, uninstallGameDialog.el, graphicsDialog.el,
-                 picker.el);
+                 picker.el, messages.dialog);
 
     const state = (a: Account) => a.inGame ? 'In game' : a.canSignInSilently ? 'Ready' : 'Sign-in needed';
 
@@ -578,12 +676,19 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         button.onclick = async () => {
             closeMenu();
             if (shell.busy || entry.playerId === selected()) return;
-            snapshot = await rpc<Snapshot>('accounts.select', {id : entry.playerId});
+            try {
+                snapshot = await rpc<Snapshot>('accounts.select', {id : entry.playerId});
+            } catch (e) {
+                if (!isCanceled(e)) shell.showToast(messageOf(e));
+                return;
+            }
             openServers(false);
             serverChoice = {available : false};
             renderServers();
-            seasons = withWhiteNoise([ slFallback(), CURRENT_SEASON ]);
-            seasonPick = SL_ID;
+            seasons = offlineSeasons();
+            seasonPick = autoSeason();
+            autoPick = true;
+            handPicked = false;
             renderSeasons();
             render();
             searchResults = null;
@@ -594,9 +699,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         return button;
     }
 
+    let previewPatch: ((s: Snapshot) => void)|null = null;
     async function refreshAccounts() {
         snapshot = await rpc<Snapshot>('session.snapshot');
         if (disposed) return;
+        previewPatch?.(snapshot);
         if (snapshot.accounts.length === 0) {
             shell.showLogin(false);
             return;
@@ -615,12 +722,26 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         if (!snapshot) return;
         const account = selectedAccount();
         if (!account) return;
-        accountAvatarHost.replaceChildren(avatar(28, account.displayName, account.avatarUrl));
         messages.setAccount(account.canSignInSilently ? account.playerId : null);
+        renderAccounts(account);
+        renderHero();
+        renderPlay(account);
+    }
+
+    let accountsKey = '';
+    function renderAccounts(account: Account) {
+        if (!snapshot) return;
+        const key = JSON.stringify([
+            snapshot.selected, snapshot.accountLimit, pickedSeason().name,
+            snapshot.accounts.map(a => [a.playerId, a.displayName, a.avatarUrl, state(a)])
+        ]);
+        if (key === accountsKey) return;
+        accountsKey = key;
+        accountAvatarHost.replaceChildren(avatar(28, account.displayName, account.avatarUrl));
         const multiple = snapshot.accountLimit > 1, full = snapshot.accounts.length >= snapshot.accountLimit;
         menuHeader.textContent = tracked(multiple ? 'ACCOUNTS' : 'ACCOUNT');
         show(addAccountItem, multiple);
-        brandSub.textContent = multiple ? 'Developer' : 'Shadow Legacy';
+        brandSub.textContent = multiple ? 'Developer' : pickedSeason().name;
         show(devAccountsSection, multiple);
         if (multiple) devAccountList.replaceChildren(...snapshot.accounts.map(a => accountRow(a, true)));
         devAddAccount.disabled = full;
@@ -629,8 +750,10 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         addAccountLabel.textContent = full ? 'Account limit reached' : 'Add another account';
         signOutLabel.textContent = 'Sign out of ' + account.displayName;
         signOutItem.disabled = account.inGame;
-        renderHero();
-        if (shell.busy) return;
+    }
+
+    function renderPlay(account: Account) {
+        if (!snapshot || shell.busy) return;
         if (!account.inGame && !isPb(pickedSeason())) {
             renderSeasonPlay(account);
             return;
@@ -703,11 +826,13 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         menu.style.top = r.bottom - root.top + 6 + 'px';
         show(menu, true);
         show(menuCatcher, true);
+        openModal(menu, closeMenu);
         menu.animate([ {opacity : 0}, {opacity : 1} ], {duration : 150});
     }
     function closeMenu() {
         show(menu, false);
         show(menuCatcher, false);
+        closeModal(menu);
     }
     switcher.onclick = async () => {
         await refreshAccounts();
@@ -772,8 +897,9 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         pbBytes = null;
         await loadSeasons();
     }
-    let seasons: SeasonEntry[] = [ SL_SEASON, WN_SEASON, CURRENT_SEASON ];
-    let seasonPick = SL_ID;
+    let seasons: SeasonEntry[] = [ WN_SEASON, SL_SEASON, CURRENT_SEASON ];
+    let seasonPick = SL_ID, autoPick = true;
+    let handPicked = false;
     const pickedSeason = () => seasons.find(s => s.id === seasonPick) ?? seasons.find(s => !isPb(s)) ?? CURRENT_SEASON;
     const pickedTarget = (): GameTarget => {
         const s = pickedSeason();
@@ -786,11 +912,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     let previewPbFiles = false;
 
     function seasonRow(s: SeasonEntry) {
-        const ended = isPb(s);
+        const ended = isPb(s) || !!s.ended;
         const locked = !ended && !s.access && !s.canInstall && !s.installed;
         const row = h('div.season-row', h('div.season-mark', initials(s.name)),
                       h('div.who', h('div.strong.nowrap.name', s.name.toUpperCase()),
-                        h('div.body.state', ended    ? PB_RAN
+                        h('div.body.state', ended    ? ranOf(s) || 'Ended'
                                             : locked ? 'Soon'
                                                      : s.code)),
                       locked || ended ? icon(GLYPH_LOCK, 'season-lock') : null);
@@ -804,66 +930,121 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         }
         if (ended) tooltip(button, 'Ended');
         button.onclick = () => {
-            if (locked || shell.busy || s.id === seasonPick) return;
+            if (locked || shell.busy) return;
+            if (!addonsPageEl.classList.contains('hidden')) selectTab(false);
+            handPicked = true;
+            autoPick = false;
+            if (s.id === seasonPick) return;
             seasonPick = s.id;
             renderSeasons();
             render();
             renderServers();
             renderOutbreakLine();
+            followSeason();
         };
         return button;
     }
-    function renderSeasons() { seasonList.replaceChildren(...seasons.map(seasonRow)); }
+    let seasonsKey = '';
+    function renderSeasons() {
+        const key = JSON.stringify([ seasons, seasonPick ]);
+        if (key === seasonsKey) return;
+        seasonsKey = key;
+        const hadFocus = seasonList.contains(document.activeElement);
+        seasonList.replaceChildren(...seasons.map(seasonRow));
+        if (hadFocus) seasonList.querySelector<HTMLElement>('.selected')?.focus();
+        showVerifyTarget();
+    }
+    const verifyTarget = (): GameTarget|null => {
+        const picked = pickedSeason();
+        const here = seasons.filter(x => !isPb(x) && x.installed);
+        const s = here.includes(picked) ? picked : here.find(x => x.access) ?? here[0];
+        return s ? {season : s.id, name : s.name} : null;
+    };
+    function showVerifyTarget() {
+        const target = verifyTarget();
+        verifyHint.textContent =
+            target ? `Finds and repairs damaged or missing ${target.name} files.` : 'Install a game first.';
+        verifyGame.disabled = !target;
+    }
 
     const slFallback = (): SeasonEntry => ({...SL_SEASON, installed : !!snapshot?.seasonGames?.[SL_ID]?.gamePath});
-    function withWhiteNoise(list: SeasonEntry[]): SeasonEntry[] {
-        const installed = !!snapshot?.seasonGames?.[WN_ID]?.gamePath, early = !!snapshot?.earlySeasons;
+
+    function withWhiteNoise(list: SeasonEntry[], wasOpen = false): SeasonEntry[] {
+        const installed = !!snapshot?.seasonGames?.[WN_ID]?.gamePath;
         const fromServer = list.find(s => s.id === WN_ID);
-        const wn:
-            SeasonEntry = {...(fromServer ?? WN_SEASON), installed : (fromServer?.installed ?? false) || installed};
+        const wn: SeasonEntry = {
+            ...(fromServer ?? {...WN_SEASON, access : wasOpen}),
+            installed : (fromServer?.installed ?? false) || installed
+        };
         wn.canInstall = true;
-        if (!early) {
-            wn.access = false;
-            wn.open = false;
-        }
-        const rest = list.filter(s => s.id !== WN_ID);
-        const pb = rest.findIndex(isPb);
-        return pb < 0 ? [...rest, wn ] : [...rest.slice(0, pb), wn, ...rest.slice(pb) ];
+        return [ wn, ...list.filter(s => s.id !== WN_ID) ];
+    }
+    const offlineSeasons = () => withWhiteNoise([ slFallback(), CURRENT_SEASON ], wnWasOpen(selected()));
+
+    function autoSeason(): string {
+        const wnOpen = seasons.some(s => s.id === WN_ID && s.access), last = stored(LAST_PLAYED);
+        if (wnOpen && stored(SEASON_SEEN) !== WN_ID) return WN_ID;
+        if (last && seasons.some(s => s.id === last && !isPb(s) && s.access && s.installed)) return last;
+        return wnOpen ? WN_ID : SL_ID;
     }
 
     async function loadSeasons() {
         const id = selected(), account = selectedAccount();
-        let list: SeasonEntry[] = [ slFallback(), CURRENT_SEASON ];
+        let list: SeasonEntry[]|null = null;
         if (id && account?.canSignInSilently) {
             const answer =
                 await rpc<{available : boolean; seasons?: SeasonEntry[]}>('seasons.list', {id}).catch(() => null);
             if (disposed || id !== selected()) return;
             if (answer?.available && answer.seasons?.some(s => s.id === SL_ID)) list = answer.seasons;
         }
-        seasons = [...list.filter(s => !isPb(s)), ...list.filter(isPb).map(s => ({...s, ended : true})) ];
-        if (!seasons.some(isPb)) seasons.push(CURRENT_SEASON);
-        seasons = withWhiteNoise(seasons);
+        if (list) {
+            const wnForAll = !!list.find(s => s.id === WN_ID)?.open;
+            seasons = withWhiteNoise([
+                ...list.filter(s => !isPb(s))
+                    .map(s => s.id === SL_ID && wnForAll && !s.access ? {...s, ended : true, canInstall : false} : s),
+                ...list.filter(isPb).map(s => ({...s, ended : true}))
+            ]);
+            if (wnForAll !== onlineOfWn) {
+                onlineOfWn = wnForAll;
+                presence = null;
+                void loadSocial();
+            }
+            if (!seasons.some(isPb)) seasons.push(CURRENT_SEASON);
+            rememberWnOpen(id!, seasons[0].access);
+        } else
+            seasons = offlineSeasons();
         if (shell.homeSeason) {
-            if (seasons.some(s => s.id === shell.homeSeason)) seasonPick = shell.homeSeason;
+            if (seasons.some(s => s.id === shell.homeSeason)) {
+                seasonPick = shell.homeSeason;
+                autoPick = false;
+                handPicked = true;
+            }
             shell.homeSeason = null;
         }
-        if (!seasons.some(s => s.id === seasonPick && (isPb(s) || s.access || s.canInstall || s.installed)))
-            seasonPick = (seasons.find(s => !isPb(s)) ?? CURRENT_SEASON).id;
+        const opened = !handPicked && !shell.busy && !modalOpen() && seasons[0].access && stored(SEASON_SEEN) !== WN_ID;
+        const free = !shell.busy && !modalOpen();
+        if (autoPick && free || opened) seasonPick = autoSeason();
+        if (free) autoPick = false;
+        if (seasonPick === WN_ID && seasons[0].access) store(SEASON_SEEN, WN_ID);
+        if (!seasons.some(s => s.id === seasonPick && (isPb(s) || s.ended || s.access || s.canInstall || s.installed)))
+            seasonPick = SL_ID;
         renderSeasons();
         if (!shell.busy) {
             render();
             renderServers();
             renderOutbreakLine();
         }
+        followSeason();
     }
 
     function renderHero() {
         const s = pickedSeason();
         const ended = isPb(s);
         heroTitle.textContent = s.name.toUpperCase();
-        heroTagline.textContent = ended      ? 'Ended. ' + PB_RAN + '.'
-                                  : s.access ? 'Queue Quick Play and Ranked on RWND.'
-                                             : 'Coming soon.';
+        showSeasonTitle();
+        heroTagline.textContent = ended || s.ended ? ('Ended. ' + (ranOf(s) ? ranOf(s) + '.' : '')).trim()
+                                  : s.access       ? 'Queue Quick Play and Ranked on RWND.'
+                                                   : 'Coming soon.';
         show(gearButton, !ended && s.installed);
         show(pbUninstall, ended && pbBytes !== 0 && !snapshot?.needsGameSetup);
         featured.classList.toggle('other-season', !ended);
@@ -871,13 +1052,38 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         if (ended)
             media.useNone();
         else
-            media.useSeason(s.id);
+            media.useSeason(s.access ? s.id : null);
+    }
+
+    function ladderSeason(): LadderSeason {
+        const s = pickedSeason();
+        return s.id === WN_ID && s.access ? 'whitenoise' : 'shadowlegacy';
+    }
+    let ladderShown: LadderSeason|null = null;
+    function followSeason() {
+        const id = profileShown, name = seasonOwner;
+        if (!id || !name || ladderShown === null || ladderShown === ladderSeason() || shell.info.mode === 'preview')
+            return;
+        statSkeleton(true, [ rank, rating, record, kd ]);
+        void loadLadderRow(id, name);
+        void loadExtras(id);
+    }
+    let seasonOwner = '';
+    function showSeasonTitle(name?: string) {
+        if (name) seasonOwner = name;
+        seasonChip.classList.toggle('named', !!seasonOwner && pickedSeason().id !== ladderSeason());
+        seasonTitle.textContent =
+            !seasonOwner ? 'Your season'
+                         : `${seasonOwner}'s ${pickedSeason().id === ladderSeason() ? '' : 'Shadow Legacy '}season`;
     }
 
     function renderSeasonPlay(account: Account) {
         const s = pickedSeason();
         if (!account.canSignInSilently)
             setPlay(GLYPH_SIGN_IN, 'SIGN IN', true, 'Sign-in needed', `${account.displayName}'s login expired.`);
+        else if (s.ended)
+            setPlay(GLYPH_LOCK, 'PLAY', false, 'Ended',
+                    s.installed ? `${ranOf(s)} · On this PC` : ranOf(s) || 'Play White Noise.');
         else if (s.installed && s.access)
             setPlay(GLYPH_PLAY, 'PLAY', true, 'Ready', `Launches as ${account.displayName}.`);
         else if (s.installed)
@@ -908,7 +1114,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
 
     async function seasonAction(account: Account) {
         const s = pickedSeason();
-        if (isPb(s)) return;
+        if (isPb(s) || s.ended) return;
         if (!account.canSignInSilently) {
             shell.showLogin(false, account.playerId);
             return;
@@ -925,30 +1131,39 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         if (s.canInstall && !shell.busy) shell.showGameSetup(false, false, pickedTarget());
     }
 
-    function checkNav(which: 'home'|'news'|'settings'|'messages'|'leaderboard') {
+    function checkNav(which: 'home'|'news'|'settings'|'messages'|'leaderboard'|'addons') {
         navLeaderboard.classList.toggle('checked', which === 'leaderboard');
         navMessages.classList.toggle('checked', which === 'messages');
         navHome.classList.toggle('checked', which === 'home');
         navNews.classList.toggle('checked', which === 'news');
+        navAddons.classList.toggle('checked', which === 'addons');
         navSettings.classList.toggle('checked', which === 'settings');
+        for (const n of [navHome, navNews, navMessages, navLeaderboard, navAddons, navSettings])
+            n.classList.contains('checked') ? n.setAttribute('aria-current', 'page')
+                                            : n.removeAttribute('aria-current');
     }
     function showPage(page: HTMLElement) {
-        for (const p of [generalPage, newsPage, settingsPage, messagesPage, leaderboardPageEl]) show(p, p === page);
-        const settings = page === settingsPage || page === messagesPage || page === leaderboardPageEl;
+        for (const p of [generalPage, newsPage, settingsPage, messagesPage, leaderboardPageEl, addonsPageEl])
+            show(p, p === page);
+        const settings =
+            page === settingsPage || page === messagesPage || page === leaderboardPageEl || page === addonsPageEl;
         show(tabBar, !settings);
         show(settingsHeading, settings);
         settingsHeading.textContent = page === messagesPage        ? 'Messages'
                                       : page === leaderboardPageEl ? 'Leaderboard'
+                                      : page === addonsPageEl      ? 'Addons'
                                                                    : 'Settings';
         messages.shown(page === messagesPage);
         board.shown(page === leaderboardPageEl);
         if (page === settingsPage || page === messagesPage) loadSettings();
+        if (page === addonsPageEl) addons.render();
     }
     function selectTab(news: boolean) {
         tabGeneral.classList.toggle('checked', !news);
         tabNews.classList.toggle('checked', news);
         checkNav(news ? 'news' : 'home');
         showPage(news ? newsPage : generalPage);
+        if (news && newsAt && Date.now() - newsAt > 10 * 60_000) void loadNews();
     }
     navHome.onclick = () => selectTab(false);
     navNews.onclick = () => selectTab(true);
@@ -958,6 +1173,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         checkNav('settings');
         showPage(settingsPage);
     };
+    const openAddons = () => {
+        checkNav('addons');
+        showPage(addonsPageEl);
+    };
+    navAddons.onclick = openAddons;
     const openMessages = (name?: string) => {
         checkNav('messages');
         showPage(messagesPage);
@@ -994,7 +1214,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         if (!account) return;
         const id = account.playerId;
         profileShown = id;
-        seasonTitle.textContent = account.displayName + "'s season";
+        showSeasonTitle(account.displayName);
         seasonFace.replaceChildren(avatar(30, account.displayName, account.avatarUrl));
         show(seasonChip, false);
         statSkeleton(true);
@@ -1020,12 +1240,12 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                 }
             } else if (kindOf(e) === 'canceled') {
             } else if (profileShown === id)
-                rank.sub.textContent = 'Stats unavailable right now';
+                rank.sub.textContent = 'Stats unavailable';
         }
     }
 
-    function statSkeleton(on: boolean) {
-        for (const s of [rank, rating, record, kd, level]) {
+    function statSkeleton(on: boolean, cards = [ rank, rating, record, kd, level ]) {
+        for (const s of cards) {
             s.card.querySelectorAll(':scope > .skel-stack').forEach(x => x.remove());
             show(s.value, !on);
             show(s.sub, !on);
@@ -1039,23 +1259,27 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     }
 
     async function loadLadderRow(id: string, name: string) {
+        const season = ladderShown = ladderSeason();
         try {
-            const {row, ladder, place} = await findRow(id, name);
-            if (profileShown !== id || ladder.loading) return;
+            const {row, ladder, place} = await findRow(season, id, name);
+            if (profileShown !== id || ladder.loading || season !== ladderSeason()) return;
             showLadderRow(row, ladder, place);
         } catch (e) {
-            if (kindOf(e) !== 'canceled' && profileShown === id) showLadderRow(null, null);
+            if (kindOf(e) !== 'canceled' && profileShown === id && season === ladderSeason()) showLadderRow(null, null);
         }
     }
 
     function showLadderRow(row: LadderRow|null, ladder: Ladder|null, place = 0) {
         statSkeleton(false);
-        seasonChipText.textContent = 'SL · ' + (ladder?.season ? seasonLabel(ladder.season) : 'S2');
+        const wn = ladderSeason() === 'whitenoise';
+        seasonChipText.textContent = (wn ? 'WN · ' : 'SL · ') + (ladder?.season ? seasonLabel(ladder.season)
+                                                                 : wn           ? 'S3'
+                                                                                : 'S2');
         show(seasonChip, true);
         if (!row) {
-            rankIconHost.replaceChildren(rankBadge('Unranked', 56));
+            rankIconHost.replaceChildren(rankBadge('Unranked', 56, 0, isClassic(ladder?.ladder)));
             rank.value.textContent = 'Unranked';
-            rank.sub.textContent = ladder ? 'Play Ranked to place' : 'Stats unavailable right now';
+            rank.sub.textContent = ladder ? 'Play Ranked to place' : 'Stats unavailable';
             fitRank();
             rating.value.textContent = '-';
             rating.sub.textContent = '';
@@ -1066,7 +1290,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             return;
         }
         const name = rankOf(row, ladder!.ladder, ladder!.season);
-        rankIconHost.replaceChildren(rankBadge(name, 56, place));
+        rankIconHost.replaceChildren(rankBadge(name, 56, place, isClassic(ladder!.ladder)));
         rank.value.textContent = name;
         rank.sub.textContent = place > 0 ? 'Champion #' + place : '#' + row.position + ' on the ladder';
         rating.value.textContent = ratingText(row.rating);
@@ -1084,15 +1308,26 @@ export function homeView(openSettingsFirst: boolean): HomeView {
 
     async function loadExtras(id: string) {
         try {
-            const extras = await rpc<HomeExtras>('home.extras', {id});
-            if (profileShown === id) showExtras(extras);
+            const season = ladderSeason();
+            const extras = await rpc<HomeExtras>('home.extras', {id, season});
+            if (profileShown === id && season === ladderSeason()) showExtras(extras);
         } catch {
         }
     }
 
-    const MAP_NAMES: Record<string, string> =
-        {themepark : 'Theme Park', kafe : 'Kafe', hereford : 'Hereford Base', plane : 'Presidential Plane'};
-    const mapName = (map: string) =>
+    const MAP_NAMES: Record<string, string> = {
+        themepark : 'Theme Park',
+        kafe : 'Kafe',
+        hereford : 'Hereford Base',
+        plane : 'Presidential Plane',
+        university : 'Bartlett University'
+    };
+    const mapName = (stored: string) => {
+        const night = /-night(-|$)/i.test(stored),
+              map = stored.replace(/(-(night|day|ranked|bomb|hostage|secure))+$/i, '');
+        return plainMap(map) + (night ? ' Night' : '');
+    };
+    const plainMap = (map: string) =>
         MAP_NAMES[map.toLowerCase()] ??
         (map.replace(/[_-]+/g, ' ').trim().replace(/\b\w/g, c => c.toUpperCase()) || 'Match');
     const modeName = (playlist: string) => playlist === 'Ranked'     ? 'Ranked'
@@ -1126,6 +1361,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         show(recentButton, matches.length > 0);
         recentList.replaceChildren(...matches.map(recentRow));
         show(recentList, recentOpen && matches.length > 0);
+        fitRecent();
     }
 
     async function askVote(id: string) {
@@ -1140,7 +1376,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     }
 
     function showProfile(profile: Profile) {
-        seasonTitle.textContent = profile.displayName + "'s season";
+        showSeasonTitle(profile.displayName);
         seasonFace.replaceChildren(avatar(30, profile.displayName, profile.avatarUrl));
         level.card.querySelectorAll(':scope > .skel-stack').forEach(x => x.remove());
         show(level.value, true);
@@ -1172,6 +1408,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         motdBar.classList.toggle('warning', motd.tone === 'warning');
         motdIcon.textContent = motd.tone === 'warning' ? GLYPH_WARNING : GLYPH_INFO;
         show(motdLink, !!motd.link);
+        fitRecent();
     }
     async function loadMotd() {
         const next = await rpc<Motd|null>('motd.get').catch(() => undefined);
@@ -1180,6 +1417,15 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         renderMotd();
     }
 
+    let newsAt = 0;
+    const newsError = () =>
+        stateCard('\uE783', 'News is unavailable right now', 'Check your connection, or try again in a moment.', {
+            label : 'Retry',
+            run : () => {
+                newsList.replaceChildren();
+                void loadNews();
+            }
+        });
     async function loadNews() {
         if (newsList.childElementCount === 0)
             newsList.replaceChildren(...[0, 1].map(() => h('div.glass.news-card.skel-stack', skel('30%', 12),
@@ -1191,10 +1437,11 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                     .sort((a, b) => (Number(b.banner) - Number(a.banner)) || (b.publishTicks - a.publishTicks))
                     .slice(0, 30);
             newsList.replaceChildren(...sorted.map(newsCard));
+            newsAt = Date.now();
             if (items.length === 0) newsList.append(emptyNews());
         } catch (e) {
-            if (kindOf(e) !== 'canceled')
-                newsList.replaceChildren(note('The news feed is temporarily unavailable. Check back shortly.'));
+            if (kindOf(e) !== 'canceled' && !newsList.querySelector('.news-card:not(.skel-stack)'))
+                newsList.replaceChildren(newsError());
         }
     }
 
@@ -1305,15 +1552,16 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     };
     document.addEventListener('mousedown', onServersOutside);
 
+    let onlineOfWn = false;
     async function loadSocial() {
-        const id = selected();
+        const id = selected(), ofWn = onlineOfWn;
         const result =
             await rpc<{
                 friends : FriendList | null; note : string | null; presence : PresenceFeed | null; canceled : boolean
-            }>('social.load', {id})
+            }>('social.load', ofWn ? {id, season : WN_ID} : {id})
                 .catch(() => null);
         if (!result || result.canceled || disposed) return;
-        if (id !== selected()) return;
+        if (id !== selected() || ofWn !== onlineOfWn) return;
         if (result.friends && id) notifyNewRequests(id, result.friends);
         friends = result.friends;
         friendsNote = result.note;
@@ -1395,6 +1643,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         try {
             await rpc('social.action', {id, action, username});
             shell.showToast(done);
+            socialKey = '';
             await loadSocial();
         } catch (e) {
             if (kindOf(e) === 'canceled') return;
@@ -1426,12 +1675,13 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                    h('div.body.nowrap', detail)));
     }
 
-    function actionRow(person: Person, detail: string, dot: string, actions: {
-        label: string; style : 'primary' | 'chrome' | 'glass'; action : string; done : string;
-        tip?: string
-    }[]) {
+    function actionRow(
+        person: Person, detail: string, dot: string,
+        actions: {label: string; style : 'primary' | 'chrome' | 'glass'; action : string; done : string;
+                  tip?: string}[],
+        below = false) {
         const row = personRow(person.username, person.avatarUrl, detail, dot);
-        const buttons = h('div.actions');
+        const buttons = h('div.actions' + (below ? '.below' : ''));
         for (const a of actions) {
             const b = (a.style === 'chrome' ? h('button.chrome-button', {type : 'button'}, a.label)
                                             : h(a.style === 'glass' ? 'button.btn.glass' : 'button.btn.primary',
@@ -1440,12 +1690,23 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             b.onclick = () => friendAction(b, a.action, person.username, a.done);
             buttons.append(b);
         }
-        row.append(buttons);
+        if (below)
+            row.querySelector('.who')!.lastElementChild!.replaceWith(buttons);
+        else
+            row.append(buttons);
         return row;
     }
 
+    let socialKey = '';
     function renderSocial() {
         const filter = searchInput.value.trim();
+        const key = JSON.stringify([
+            onlineTab.classList.contains('checked'), filter, friends, friendsNote, presence, searchResults, searchedFor,
+            searchNote, requestsOpen, blockedOpen,
+            (friends?.friends ?? []).map(f => f.person ? messages.unread(f.person.username) : 0)
+        ]);
+        if (key === socialKey) return;
+        socialKey = key;
         const match = (name: string) => filter.length === 0 || name.toLowerCase().includes(filter.toLowerCase());
         const byName = new Map<string, PresencePlayer>();
         for (const p of presence?.players ?? [])
@@ -1458,6 +1719,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                                         ? `${online.length} friend${online.length === 1 ? '' : 's'} online`
                                     : presence ? `${presence.onlinePlayers} online`
                                                : '';
+        show(featureFriends, featureOnline.textContent !== '');
         featureFaces.replaceChildren(...online.slice(0, 3).map((p, i) => {
             const f = avatar(28, p.username, p.avatarUrl);
             if (i > 0) f.style.marginLeft = '-8px';
@@ -1507,21 +1769,22 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                 socialList.append(requestStack(incoming.map(r => r.person!)));
             else
                 for (const r of incoming)
-                    socialList.append(actionRow(r.person!, 'Wants to be friends', colors.accent, [
-                        {
-                            label : 'Accept',
-                            style : 'primary',
-                            action : 'accept',
-                            done : `You and ${r.person!.username} are now friends.`
-                        },
-                        {
-                            label : '',
-                            style : 'chrome',
-                            action : 'remove',
-                            done : `Declined ${r.person!.username}'s request.`,
-                            tip : 'Decline'
-                        }
-                    ]));
+                    socialList.append(actionRow(r.person!, 'Wants to be friends', colors.accent,
+                                                [
+                                                    {
+                                                        label : 'Accept',
+                                                        style : 'primary',
+                                                        action : 'accept',
+                                                        done : `You and ${r.person!.username} are now friends.`
+                                                    },
+                                                    {
+                                                        label : 'Decline',
+                                                        style : 'glass',
+                                                        action : 'remove',
+                                                        done : `Declined ${r.person!.username}'s request.`
+                                                    }
+                                                ],
+                                                true));
         }
         if (outgoing.length) {
             section('Sent', outgoing.length);
@@ -1694,8 +1957,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         });
         const offProfile = on('play.profile', (p: Profile) => showProfile(p));
         try {
-            const result =
-                await rpc<{displayName : string; texturesRemoved?: number}>('seasons.play', {id, season : season.id});
+            const result = await rpc<{displayName : string; texturesRemoved?: number;}>(
+                'seasons.play', {id, season : season.id});
             if (result.texturesRemoved)
                 shell.showToast('Damaged textures removed. Repair to get them back.', {
                     label : 'Repair',
@@ -1703,6 +1966,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
                 });
             else
                 shell.showToast(`${result.displayName} connected.`);
+            store(LAST_PLAYED, season.id);
         } catch (e) {
             if (kindOf(e) === 'loginRequired')
                 needsSignIn = true;
@@ -1800,12 +2064,20 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         showVulkan(which);
         show(moveGameItem, !!which.season);
         show(gearMenu, true);
+        openModal(gearMenu, closeGear);
         gearMenu.animate([ {opacity : 0}, {opacity : 1} ], {duration : 150});
         (sizeItem as HTMLElement).focus();
     }
     function closeGear() {
-        if (document.activeElement === mouse.input) mouse.input.blur();
+        if (gearMenu.classList.contains('hidden')) return;
+        const now = document.activeElement;
+        if (now === mouse.input || now === fps.input) (now as HTMLElement).blur();
+        const refused = mouse.box.classList.contains('invalid') ? 'Multiplier not saved. Use 0.001 to 0.1.'
+                        : fps.box.classList.contains('invalid') ? 'FPS limit not saved. Use 30 to 1000.'
+                                                                : null;
         show(gearMenu, false);
+        closeModal(gearMenu);
+        if (refused) shell.showToast(refused);
     }
     gearButton.onclick = () => openGear();
     gearClose.onclick = () => closeGear();
@@ -1819,7 +2091,6 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             sizeOverlay.close();
             return;
         }
-        if (!gearMenu.classList.contains('hidden')) closeGear();
         if (serversOpen()) openServers(false);
     };
     document.addEventListener('keydown', onEscape);
@@ -1848,7 +2119,10 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         run();
     };
     sizeItem.onclick = notWhileBusy(() => { openSize(); });
-    verifyGame.onclick = notWhileBusy(() => shell.showGameSetup(true, true, {season : SL_ID, name : 'Shadow Legacy'}));
+    verifyGame.onclick = notWhileBusy(() => {
+        const target = verifyTarget();
+        if (target) shell.showGameSetup(true, true, target);
+    });
     verifyItem.onclick = notWhileBusy(() => shell.showGameSetup(true, true, pickedTarget()));
     changeGameItem.onclick = notWhileBusy(() => shell.showGameSetup(true, false, pickedTarget()));
     moveGameItem.onclick = notWhileBusy(() => shell.showGameSetup(true, false, pickedTarget(), true));
@@ -1875,23 +2149,28 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         const snap = snapshot ?? await rpc<Snapshot>('session.snapshot');
         const installed = shell.info.installed;
         instancesText.textContent = snap.instances;
-        friendToggle.checked = snap.prefs.friendNotifications;
-        messageToggle.checked = snap.prefs.messageNotifications ?? true;
-        trayToggle.checked = snap.prefs.keepInTray;
-        updateToggle.checked = snap.prefs.updateNotifications;
+        showVerifyTarget();
+        showToggles(snap);
         startupToggle.disabled = !installed;
         startupText.textContent = installed ? 'Open RWND quietly in the tray when you sign in to Windows.'
                                             : 'Available in the installed launcher.';
-        versionText.textContent = 'RWND SL v' + shell.info.version;
+        versionText.textContent = 'RWND v' + shell.info.version;
         updateText.textContent = installed
                                      ? 'Updates install when RWND starts, and RWND checks every 10 minutes while open.'
                                      : 'Development build: automatic updates are off.';
         updateButton.disabled = !installed;
         installText.textContent = shell.info.installDirectory;
         show(uninstallRow, true);
-        showOverlayKey();
+        overlayKey.show();
         startupToggle.checked = false;
-        if (installed) rpc<{enabled : boolean}>('startup.get').then(s => { startupToggle.checked = s.enabled; });
+        if (installed)
+            rpc<{enabled : boolean}>('startup.get').then(s => { startupToggle.checked = s.enabled; }, () => {});
+    }
+    function showToggles(snap: Snapshot) {
+        friendToggle.checked = snap.prefs.friendNotifications;
+        messageToggle.checked = snap.prefs.messageNotifications ?? true;
+        trayToggle.checked = snap.prefs.keepInTray;
+        updateToggle.checked = snap.prefs.updateNotifications;
     }
 
     function showMouse(value: number|null) {
@@ -2014,67 +2293,6 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     resolutionBox.select.addEventListener(
         'change', () => { void saveDisplay({resolution : resolutionBox.select.value || null}); });
 
-    const KEY_NAMES: Record<string, string> = {
-        Insert : 'Insert',
-        Delete : 'Delete',
-        Home : 'Home',
-        End : 'End',
-        PageUp : 'PageUp',
-        PageDown : 'PageDown',
-        Pause : 'Pause',
-        ScrollLock : 'ScrollLock'
-    };
-    const keyName = (e: KeyboardEvent) => /^F([1-9]|1[0-2])$/.test(e.code) ? e.code
-                                          : /^Key[A-Z]$/.test(e.code)      ? e.code.slice(3)
-                                          : /^Digit[0-9]$/.test(e.code)
-                                              ? e.code.slice(5)
-                                              : KEY_NAMES[e.code] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-    let capturing = false;
-    function showOverlayKey(text?: string, error?: string) {
-        capturing = false;
-        overlayKeyButton.classList.remove('capturing');
-        overlayKeyButton.textContent = text ?? snapshot?.prefs.overlayKey ?? 'Shift+F2';
-        overlayKeyHint.textContent = error ?? 'Opens the in-game overlay.';
-        overlayKeyHint.style.color = error ? 'var(--bad)' : '';
-    }
-    async function saveOverlayKey(text: string) {
-        try {
-            snapshot = await rpc<Snapshot>('prefs.update', {overlayKey : text});
-            showOverlayKey();
-        } catch (e) {
-            showOverlayKey(undefined, messageOf(e));
-        }
-    }
-    const onKeyCapture = (e: KeyboardEvent) => {
-        if (!capturing) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (e.key === 'Escape') {
-            showOverlayKey();
-            return;
-        }
-        if ([ 'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'OS' ].includes(e.key)) return;
-        const text = (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + keyName(e);
-        overlayKeyButton.textContent = text;
-        void saveOverlayKey(text);
-    };
-    window.addEventListener('keydown', onKeyCapture, true);
-    overlayKeyButton.onclick = () => {
-        if (capturing) {
-            showOverlayKey();
-            return;
-        }
-        capturing = true;
-        overlayKeyButton.classList.add('capturing');
-        overlayKeyButton.textContent = 'Press keys';
-        overlayKeyHint.textContent = 'Esc to cancel.';
-        overlayKeyHint.style.color = '';
-    };
-    overlayKeyButton.onblur = () => {
-        if (capturing) showOverlayKey();
-    };
-    overlayKeyReset.onclick = () => { void saveOverlayKey('Shift+F2'); };
-
     function showVulkan(which: GameTarget) {
         const game = which.season === SL_ID ? snapshot?.seasonGames?.[SL_ID] : undefined;
         vulkanToggle.checked = !!game?.vulkan;
@@ -2090,27 +2308,35 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     }
 
     async function saveToggles() {
-        snapshot = await rpc<Snapshot>('prefs.update', {
-            friendNotifications : friendToggle.checked,
-            messageNotifications : messageToggle.checked,
-            keepInTray : trayToggle.checked,
-            updateNotifications : updateToggle.checked
-        });
+        try {
+            snapshot = await rpc<Snapshot>('prefs.update', {
+                friendNotifications : friendToggle.checked,
+                messageNotifications : messageToggle.checked,
+                keepInTray : trayToggle.checked,
+                updateNotifications : updateToggle.checked
+            });
+        } catch (e) {
+            if (!isCanceled(e)) shell.showToast(messageOf(e));
+            if (snapshot) showToggles(snapshot);
+        }
     }
 
     async function setStartup(enabled: boolean) {
         try {
             startupToggle.checked = (await rpc<{enabled : boolean}>('startup.set', {enabled})).enabled;
         } catch (e) {
-            startupToggle.checked = (await rpc<{enabled : boolean}>('startup.get')).enabled;
+            startupToggle.checked =
+                (await rpc<{enabled : boolean}>('startup.get').catch(() => ({enabled : !enabled}))).enabled;
             shell.showToast(e instanceof RpcError && e.kind === 'unauthorizedAccess'
                                 ? "Windows didn't allow changing startup apps."
                                 : messageOf(e));
         }
     }
 
-    openInstances.onclick = () => rpc('shell.openFolder', {which : 'instances'});
-    openInstall.onclick = () => rpc('shell.openFolder', {which : 'install'});
+    const openFolder =
+        (which: string) => { rpc('shell.openFolder', {which}).catch(e => shell.showToast(messageOf(e))); };
+    openInstances.onclick = () => openFolder('instances');
+    openInstall.onclick = () => openFolder('install');
     updateButton.onclick = async () => {
         updateButton.disabled = true;
         updateText.textContent = 'Checking...';
@@ -2163,6 +2389,10 @@ export function homeView(openSettingsFirst: boolean): HomeView {
     selectTab(false);
     setSocialTab(false);
     const ready = (async () => {
+        snapshot = await rpc<Snapshot>('session.snapshot');
+        if (disposed) return;
+        seasons = offlineSeasons();
+        seasonPick = shell.homeSeason ?? autoSeason();
         await refreshAccounts();
         if (openSettingsFirst) hooks.openSettings();
         renderSeasons();
@@ -2175,7 +2405,8 @@ export function homeView(openSettingsFirst: boolean): HomeView {
         dispose() {
             disposed = true;
             document.removeEventListener('keydown', onEscape);
-            window.removeEventListener('keydown', onKeyCapture, true);
+            overlayKey.dispose();
+            addons.dispose();
             document.removeEventListener('mousedown', onServersOutside);
             clearInterval(runningTimer);
             clearInterval(socialTimer);
@@ -2251,6 +2482,7 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             checkNav('settings');
             showPage(settingsPage);
         },
+        openAddons,
         previewSeasonFullGear() { openGear(); },
         previewPbFiles(bytes) {
             previewPbFiles = true;
@@ -2289,5 +2521,44 @@ export function homeView(openSettingsFirst: boolean): HomeView {
             blockedOpen = true;
             renderSocial();
         },
+        previewAccount(change, armed = false) {
+            previewPatch = s => {
+                const a = s.accounts.find(x => x.playerId === s.selected);
+                if (a) Object.assign(a, change.inGame ? {gameStartTicks : s.nowTicks - 47 * 600_000_000} : {}, change);
+            };
+            stopArmed = armed;
+            void refreshAccounts();
+        },
+        previewNews(what) {
+            if (what === 'empty') newsList.replaceChildren(emptyNews());
+            if (what === 'error') newsList.replaceChildren(newsError());
+            selectTab(true);
+        },
+        previewSearch(text, results) {
+            searchInput.value = text;
+            searchResults = results;
+            searchedFor = text;
+            renderSocial();
+        },
+        previewSocialTab(online, open = false) {
+            requestsOpen = open;
+            setSocialTab(online);
+            renderSocial();
+        },
+        previewGearInvalid() {
+            openGear();
+            mouse.input.value = '2';
+            void saveMouse('2');
+            fpsToggle.checked = true;
+            show(fps.box, true);
+            fps.input.value = '5';
+            fps.input.dispatchEvent(new Event('change'));
+        },
+        previewUninstallGame(name, text) { void uninstallGameDialog.ask({title : `Uninstall ${name}?`, text}); },
+        previewLeaderboardError() {
+            openLeaderboard();
+            board.showSampleError();
+        },
+        previewMessagesPage() { openMessages(); },
     };
 }

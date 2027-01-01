@@ -28,8 +28,9 @@ std::vector<fs::path> SearchFolders() {
     return folders;
 }
 
-std::optional<Runtime> Missing(const fs::path& gameRoot, std::span<const fs::path> folders, bool vulkan) {
-    for (const auto& need : vulkan ? std::span<const Need>(VulkanNeeds) : std::span<const Need>(Needs)) {
+std::optional<Runtime> Missing(const fs::path& gameRoot, std::span<const fs::path> folders,
+                               std::span<const Need> needs) {
+    for (const auto& need : needs) {
         bool found = false;
         try {
             found = FileExists(gameRoot / need.dll);
@@ -43,17 +44,25 @@ std::optional<Runtime> Missing(const fs::path& gameRoot, std::span<const fs::pat
 }
 
 const char* Message(Runtime runtime) {
+    if (runtime == Runtime::VisualCpp2012) return VisualCpp2012Message;
+    if (runtime == Runtime::VisualCpp2010) return VisualCpp2010Message;
     return runtime == Runtime::DirectX ? DirectXMessage : runtime == Runtime::Vulkan ? VulkanMessage : VisualCppMessage;
 }
 const wchar_t* Page(Runtime runtime) {
+    if (runtime == Runtime::VisualCpp2012) return VisualCpp2012Page;
+    if (runtime == Runtime::VisualCpp2010) return VisualCpp2010Page;
     return runtime == Runtime::DirectX ? DirectXPage : runtime == Runtime::Vulkan ? nullptr : VisualCppPage;
 }
 const char* Name(Runtime runtime) {
+    if (runtime == Runtime::VisualCpp2012) return "vcredist2012";
+    if (runtime == Runtime::VisualCpp2010) return "vcredist2010";
     return runtime == Runtime::DirectX ? "directx" : runtime == Runtime::Vulkan ? "vulkan" : "vcredist";
 }
 std::optional<Runtime> Parse(const std::string& name) {
     if (name == "directx") return Runtime::DirectX;
     if (name == "vcredist") return Runtime::VisualCpp;
+    if (name == "vcredist2012") return Runtime::VisualCpp2012;
+    if (name == "vcredist2010") return Runtime::VisualCpp2010;
     return std::nullopt;
 }
 

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <vector>
@@ -122,6 +123,81 @@ std::string Applied(const fs::path& copyRoot) {
     wchar_t value[64]{};
     GetPrivateProfileStringW(L"overlay", L"hotkey", L"", value, 64, SettingsFile(copyRoot).c_str());
     return Narrow(value);
+}
+
+bool ApplyFrameLimit(const fs::path& copyRoot, int fps) {
+    const int value = fps > 0 ? fps : 0;
+    if (AppliedFrameLimit(copyRoot) == value) return false;
+    CreateDirectories(copyRoot);
+    if (!WritePrivateProfileStringW(L"game", L"fps_limit", std::to_wstring(value).c_str(),
+                                    SettingsFile(copyRoot).c_str()))
+        ThrowLastError("Couldn't save the FPS limit");
+    return true;
+}
+
+int AppliedFrameLimit(const fs::path& copyRoot) {
+    return static_cast<int>(GetPrivateProfileIntW(L"game", L"fps_limit", 0, SettingsFile(copyRoot).c_str()));
+}
+
+namespace {
+
+std::wstring OverlayValue(const fs::path& copyRoot, const wchar_t* name) {
+    wchar_t value[64]{};
+    GetPrivateProfileStringW(L"overlay", name, L"", value, 64, SettingsFile(copyRoot).c_str());
+    return value;
+}
+
+}
+
+bool Covers(const std::string& overlayKey, const std::string& key) {
+    const auto o = Parse(overlayKey), k = Parse(key);
+    if (!o || !k || (o->ctrl && !k->ctrl) || (o->alt && !k->alt) || (o->shift && !k->shift)) return false;
+    const auto breakKey = [](const Key& x) { return x.ctrl && (x.name == "Pause" || x.name == "ScrollLock"); };
+    return o->name == k->name || (breakKey(*o) && breakKey(*k));
+}
+
+bool CanHold(const std::string& key) {
+    const auto k = Parse(key);
+    return k && k->name != "Pause";
+}
+
+std::string TrackerKeyFor(const std::string& overlayKey) {
+    return Covers(overlayKey, TrackerDefault) ? "Shift+F4" : TrackerDefault;
+}
+
+bool ApplyTracker(const fs::path& copyRoot, const Tracker& tracker) {
+    const std::string overlay = Normalize(Applied(copyRoot)).value_or(Default);
+    std::string key = Normalize(tracker.key).value_or(TrackerKeyFor(overlay));
+    if (Covers(overlay, key)) key = TrackerKeyFor(overlay);
+    const std::pair<const wchar_t*, std::wstring> lines[] = {
+        {L"tracker", tracker.on ? L"1" : L"0"},
+        {L"tracker_key", Widen(key)},
+        {L"tracker_hold", tracker.hold && CanHold(key) ? L"1" : L"0"},
+        {L"tracker_size", std::to_wstring(std::clamp(tracker.size, TrackerMinSize, TrackerMaxSize))},
+        {L"tracker_tip", tracker.tip ? L"1" : L"0"},
+    };
+    bool changed = false;
+    for (auto& [name, value] : lines) {
+        if (OverlayValue(copyRoot, name) == value) continue;
+        if (!changed) CreateDirectories(copyRoot);
+        if (!WritePrivateProfileStringW(L"overlay", name, value.c_str(), SettingsFile(copyRoot).c_str()))
+            ThrowLastError("Couldn't save the stats tracker's settings");
+        changed = true;
+    }
+    return changed;
+}
+
+Tracker AppliedTracker(const fs::path& copyRoot) {
+    Tracker t;
+    t.on = OverlayValue(copyRoot, L"tracker") == L"1";
+    t.key = Normalize(Narrow(OverlayValue(copyRoot, L"tracker_key"))).value_or(TrackerDefault);
+    t.hold = OverlayValue(copyRoot, L"tracker_hold") == L"1" && CanHold(t.key);
+    const std::wstring size = OverlayValue(copyRoot, L"tracker_size");
+    const bool number = !size.empty() && size.size() <= 6 &&
+                        std::all_of(size.begin(), size.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+    t.size = number ? std::clamp(std::stoi(size), TrackerMinSize, TrackerMaxSize) : TrackerDefaultSize;
+    t.tip = OverlayValue(copyRoot, L"tracker_tip") != L"0";
+    return t;
 }
 
 }

@@ -4,16 +4,25 @@
 
 namespace rwnd::season_names {
 
-bool IsShadowLegacyCopy(const fs::path& rootIn) {
+namespace {
+bool IsCopyIn(const fs::path& rootIn, const wchar_t* season) {
     fs::path root = rootIn.lexically_normal();
     if (!root.has_filename()) root = root.parent_path();
     const fs::path instances = root.parent_path();
     return IEquals(instances.filename().wstring(), L"Instances") &&
-           IEquals(instances.parent_path().filename().wstring(), L"ShadowLegacy");
+           IEquals(instances.parent_path().filename().wstring(), season);
+}
+}
+
+bool IsShadowLegacyCopy(const fs::path& root) {
+    return IsCopyIn(root, L"ShadowLegacy");
+}
+bool IsWhiteNoiseCopy(const fs::path& root) {
+    return IsCopyIn(root, L"WhiteNoise");
 }
 
 const wchar_t* Prefix(const fs::path& root) {
-    return IsShadowLegacyCopy(root) ? ShadowLegacy : ParaBellum;
+    return IsShadowLegacyCopy(root) ? ShadowLegacy : IsWhiteNoiseCopy(root) ? WhiteNoise : ParaBellum;
 }
 
 std::wstring Name(const fs::path& root, std::wstring_view item) {
@@ -21,15 +30,17 @@ std::wstring Name(const fs::path& root, std::wstring_view item) {
 }
 
 std::wstring OtherName(const fs::path& root, std::wstring_view item) {
-    return std::wstring(IsShadowLegacyCopy(root) ? ParaBellum : ShadowLegacy) + std::wstring(item);
+    return std::wstring(IsShadowLegacyCopy(root) || IsWhiteNoiseCopy(root) ? ParaBellum : ShadowLegacy) +
+           std::wstring(item);
 }
 
 bool IsOwn(std::wstring_view name) {
-    return IStartsWithW(name, ParaBellum) || IStartsWithW(name, ShadowLegacy);
+    return IStartsWithW(name, ParaBellum) || IStartsWithW(name, ShadowLegacy) || IStartsWithW(name, WhiteNoise);
 }
 
 bool IsLogsFolder(std::wstring_view name) {
-    return IEquals(name, std::wstring(ParaBellum) + Logs) || IEquals(name, std::wstring(ShadowLegacy) + Logs);
+    return IEquals(name, std::wstring(ParaBellum) + Logs) || IEquals(name, std::wstring(ShadowLegacy) + Logs) ||
+           IEquals(name, std::wstring(WhiteNoise) + Logs);
 }
 
 std::optional<Moved> MoveOldNames(const fs::path& root) {

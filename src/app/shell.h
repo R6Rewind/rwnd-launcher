@@ -18,6 +18,8 @@ namespace rwnd::app {
 
 enum class StartMode { Setup, Launcher, Preview };
 
+inline constexpr wchar_t ShellWindowClass[] = L"RWND.Parabellum.Shell";
+
 void PostToUi(std::function<void()> work);
 
 using RpcHandler = std::function<Json(const Json& params, const CancelToken& cancel)>;

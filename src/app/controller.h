@@ -59,7 +59,7 @@ private:
     Guid RequireId(const Json& params);
     void Observe(void* process, Guid id, std::string displayName, Guid sessionId, fs::path root,
                  bool paraBellum = true);
-    Json PlayShadowLegacy(Guid id, const CancelToken& cancel);
+    Json PlaySeason(Guid id, const sl_play::Rules& rules, const CancelToken& cancel);
     void QueueGameCrash(Guid account, const std::string& name, const fs::path& root, std::optional<uint32_t> exitCode,
                         const std::string& kind = "crash");
     void LaunchFailed(Guid account, const std::string& name, const fs::path& root, std::optional<uint32_t> exitCode,
@@ -112,7 +112,7 @@ private:
     Json previewMotd_;
 
     std::mutex seasonRootMutex_;
-    fs::path seasonRoot_;
+    std::vector<fs::path> seasonRoots_;
     void UpdateSeasonRoot(const Preferences& prefs);
 
     std::wstring previewDirectory_;

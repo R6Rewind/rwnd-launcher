@@ -2,6 +2,7 @@ import {on, rpc, kindOf, messageOf} from '../bridge';
 import {h, icon, show} from '../dom';
 import {avatar, tooltip} from '../controls';
 import {shell} from '../shell';
+import {confirmDialog} from './dialogs';
 
 export interface ChatLast {
     text: string;
@@ -37,6 +38,7 @@ export const MESSAGE_LIMIT = 500;
 
 export interface MessagesView {
     page: HTMLElement;
+    dialog: HTMLElement;
     badge: HTMLElement;
     open(name: string): void;
     decorate(row: HTMLElement, name: string): void;
@@ -69,10 +71,13 @@ export function messagesView(onChanged: () => void): MessagesView {
     let more = false;
     let visible = false;
     let sample = false;
+    let loading = false;
+    const drafts = new Map<string, string>();
 
     const badge = h('span.nav-badge.hidden');
     const list = h('div.chat-list.scroll');
-    const empty = h('div.chat-empty', icon(''), h('div.body', 'Pick a friend'));
+    const emptyText = h('div.body', 'Pick a friend');
+    const empty = h('div.chat-empty', icon('\uE8BD'), emptyText);
     const headAvatar = h('div');
     const headName = h('div.strong.nowrap');
     const headState = h('span.chat-tag');
@@ -92,10 +97,11 @@ export function messagesView(onChanged: () => void): MessagesView {
     const sendButton = h('button.btn.primary.chat-send', {type : 'button'}, icon('')) as HTMLButtonElement;
     tooltip(sendButton, 'Send');
     const composer = h('div.chat-composer', input, sendButton);
-    const offline = h('div.chat-off.body');
     const conversation = h('div.chat-conv.glass', head, scroller, composer);
-    const page = h('div.page.chat-page.hidden', h('div.chat-side.glass', list),
-                   h('div.chat-main', empty, conversation, offline));
+    const page =
+        h('div.page.chat-page.hidden', h('div.chat-side.glass', list), h('div.chat-main', empty, conversation));
+    const blockDialog =
+        confirmDialog({eyebrow : 'MESSAGES', glyph : '\uE8F8', title : '', text : '', ok : 'Block', danger : true});
 
     const friend = (name: string|null) =>
         state.friends.find(f => f.name.toLowerCase() === (name ?? '').toLowerCase()) ?? null;
@@ -135,12 +141,11 @@ export function messagesView(onChanged: () => void): MessagesView {
             row.onclick = () => select(f.name);
             list.append(row);
         }
-        if (!state.available)
-            list.append(h('div.body.note', 'Messages are off right now.'));
-        else if (!state.connected && state.friends.length === 0)
-            list.append(h('div.body.note', 'Connecting...'));
-        else if (state.friends.length === 0)
-            list.append(h('div.body.note', 'Add friends to message them.'));
+        page.classList.toggle('alone', !state.available || state.friends.length === 0);
+        emptyText.textContent = !state.available           ? 'Messages are off right now.'
+                                : state.friends.length > 0 ? 'Pick a friend'
+                                : state.connected          ? 'Add friends to message them.'
+                                                           : 'Connecting...';
     }
 
     function renderHead() {
@@ -154,7 +159,7 @@ export function messagesView(onChanged: () => void): MessagesView {
 
     function bubble(m: ChatMessage, next: ChatMessage|undefined) {
         const el = h('div.bubble' + (m.mine ? '.mine' : '.theirs'), m.text);
-        el.title = time(m.at);
+        tooltip(el, time(m.at));
         const gap = next ? new Date(next.at).getTime() - new Date(m.at).getTime() > 5 * 60_000 : true;
         return !next || next.mine !== m.mine || gap ? [ el, h('div.stamp' + (m.mine ? '.mine' : ''), time(m.at)) ]
                                                     : [ el ];
@@ -171,25 +176,32 @@ export function messagesView(onChanged: () => void): MessagesView {
             }
             for (const el of bubble(m, history[i + 1])) stream.append(el);
         });
-        if (history.length === 0) stream.append(h('div.chat-day', 'Say hi'));
+        if (history.length === 0) stream.append(h('div.chat-day', loading ? 'Loading...' : 'Say hi'));
         show(olderButton, more);
         if (stick) scroller.scrollTop = scroller.scrollHeight;
     }
 
     function renderMain() {
         const f = friend(current);
-        show(empty, !f && state.available);
+        show(empty, !f);
         show(conversation, !!f);
-        show(offline, !state.available);
-        offline.textContent = 'Messages are off right now.';
         if (f) renderHead();
         input.disabled = sendButton.disabled = !state.connected;
+        input.placeholder = state.connected ? 'Message' : 'Connecting...';
     }
 
     async function select(name: string) {
+        if (current && current !== name) {
+            if (input.value.trim())
+                drafts.set(current, input.value);
+            else
+                drafts.delete(current);
+        }
+        if (current !== name) input.value = drafts.get(name) ?? '';
         current = name;
         history = [];
         more = false;
+        loading = !sample && !!account;
         renderList();
         renderMain();
         renderStream();
@@ -197,14 +209,19 @@ export function messagesView(onChanged: () => void): MessagesView {
         try {
             const result = await rpc<ChatHistory>('chat.history', {id : account, with : name});
             if (current !== name) return;
+            loading = false;
             history = result.items;
             more = result.more;
             renderStream();
             markRead();
         } catch (e) {
+            if (current === name) {
+                loading = false;
+                renderStream();
+            }
             if (kindOf(e) !== 'canceled') shell.showToast(messageOf(e));
         }
-        input.focus();
+        if (current === name) input.focus();
     }
 
     function markRead() {
@@ -239,16 +256,21 @@ export function messagesView(onChanged: () => void): MessagesView {
     async function send() {
         const text = input.value.trim();
         if (!text || !current || !account || sample) return;
+        const to = current;
         input.value = '';
+        drafts.delete(to);
         try {
-            const m = await rpc<ChatMessage>('chat.send', {id : account, to : current, text});
+            const m = await rpc<ChatMessage>('chat.send', {id : account, to, text});
             if (!history.some(x => x.id === m.id && x.with === m.with) &&
-                m.with.toLowerCase() === current.toLowerCase()) {
+                m.with.toLowerCase() === (current ?? '').toLowerCase()) {
                 history.push(m);
                 renderStream();
             }
         } catch (e) {
-            input.value = text;
+            if (current === to) {
+                if (!input.value) input.value = text;
+            } else
+                drafts.set(to, text);
             if (kindOf(e) !== 'canceled') shell.showToast(messageOf(e));
         }
     }
@@ -263,9 +285,16 @@ export function messagesView(onChanged: () => void): MessagesView {
     blockButton.onclick = async () => {
         if (!current || !account) return;
         const name = current;
+        if (!await blockDialog.ask({
+                title : `Block ${name}?`,
+                text : 'They can no longer message you. Unblock them any time in the friends list.'
+            }))
+            return;
         try {
             await rpc('social.action', {id : account, action : 'block', username : name});
             shell.showToast(`Blocked ${name}.`);
+            drafts.delete(name);
+            input.value = '';
             current = null;
             renderList();
             renderMain();
@@ -319,6 +348,7 @@ export function messagesView(onChanged: () => void): MessagesView {
     return {
         page,
         badge,
+        dialog : blockDialog.el,
         open(name) { select(name); },
         decorate(row, name) {
             const f = friend(name);
@@ -341,6 +371,9 @@ export function messagesView(onChanged: () => void): MessagesView {
             account = id;
             current = null;
             history = [];
+            loading = false;
+            drafts.clear();
+            input.value = '';
             state = {available : false, connected : false, friends : []};
             renderBadge();
             renderList();

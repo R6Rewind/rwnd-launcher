@@ -20,6 +20,7 @@ struct Pending {
 };
 
 bool UnexpectedExit(std::optional<uint32_t> code, bool hasDump);
+bool TakeHang(const fs::path& gamePath, std::optional<uint32_t> code);
 void Save(const fs::path& directory, const Pending& report);
 std::optional<Pending> Load(const fs::path& directory, const Guid& id);
 std::vector<Pending> PendingReports(const fs::path& directory);

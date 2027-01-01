@@ -98,22 +98,17 @@ export class MediaBackdrop {
     }
 
     private seam() {
-        if (this.seaming || !this.playlist.length) return;
+        if (this.seaming || this.playlist.length < 2) return;
         this.seaming = true;
         this.fade(0.15, 300, () => {
-            if (this.playlist.length > 1) {
-                this.index = (this.index + 1) % this.playlist.length;
-                this.play();
-            } else {
-                this.video.currentTime = 0;
-                this.video.play().catch(() => {});
-                this.fade(1, 450);
-            }
+            this.index = (this.index + 1) % this.playlist.length;
+            this.play();
             this.seaming = false;
         });
     }
 
     private play() {
+        this.video.loop = this.playlist.length === 1;
         this.video.src = this.playlist[this.index % this.playlist.length];
         this.video.play().catch(() => {});
     }

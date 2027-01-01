@@ -38,7 +38,7 @@ function crashDialog(report: CrashReport, finish: (result: Resolution) => void):
     const reportDetails =
         report.hasDump && h('details.crash-details', h('summary', 'Report details'),
                             h('p', 'Crash log and a small snapshot of the game at the time of the crash.'));
-    const marker = icon('', 'crash-mark');
+    const marker = icon('\uE7BA', 'crash-mark');
     marker.setAttribute('aria-hidden', 'true');
     const dialog =
         h('dialog.crash-dialog', {'aria-labelledby' : 'crash-title', 'aria-describedby' : 'crash-description'},
@@ -81,6 +81,25 @@ function crashDialog(report: CrashReport, finish: (result: Resolution) => void):
     send.addEventListener('click', () => resolve(true));
     cancel.addEventListener('click', () => resolve(false));
     return dialog;
+}
+
+export function previewCrash(kind: 'crash'|'launch-failed') {
+    const dialog = crashDialog({
+        id : 'preview',
+        displayName : 'Player1',
+        exitCode : kind === 'crash' ? '0xC0000005' : null,
+        hasDump : kind === 'crash',
+        canSend : true,
+        bundleAvailable : true,
+        kind
+    },
+                               () => {});
+    document.body.append(dialog);
+    dialog.showModal();
+    return () => {
+        dialog.close();
+        dialog.remove();
+    };
 }
 
 export function startCrashReporter(notify: (message: string) => void) {

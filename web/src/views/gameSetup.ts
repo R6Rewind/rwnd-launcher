@@ -28,6 +28,11 @@ export interface GameSetupView extends View {
     previewSteam(password?: boolean): void;
     previewPrompt(kind: PromptKind, email?: string|null, retry?: boolean): void;
     previewProgress(p: SteamProgress): void;
+    previewFolder(folder: string): void;
+    previewVerify(p: {stage: string; fraction : number | null; detail : string}): void;
+    previewVerifyResult(r: VerifyReport): void;
+    previewMove(folder: string, check: MoveCheck): void;
+    previewMoveProgress(p: {stage: string; fraction : number | null; detail : string}): void;
     ready: Promise<void>;
 }
 
@@ -37,7 +42,7 @@ function steamButton(label: HTMLElement, style: Record<string, string> = {}) {
     return b;
 }
 
-interface VerifyReport {
+export interface VerifyReport {
     folder: string;
     checked: number;
     problems: {path: string; issue : string}[];
@@ -109,8 +114,7 @@ export function gameSetupView(fromSettings: boolean, startVerify = false, which:
     const resultIcon = icon('');
     const resultTitle = h('div.strong', {style : {fontSize : '16px'}});
     const resultText = h('div.body', {style : {fontSize : '14px', marginTop : '2px'}});
-    const resultList =
-        h('div.body', {style : {fontSize : '13px', color : 'var(--dim)', marginTop : '6px', whiteSpace : 'pre-line'}});
+    const resultList = h('div.file-list');
     const repairButton = steamButton(h('span', 'Repair with Steam'), {marginTop : '14px', alignSelf : 'flex-start'});
     const verifyResult = h('div.glass.check-card.hidden', {style : {marginTop : '14px'}}, h('div.status', resultIcon),
                            h('div', {style : {minWidth : '0', flex : '1', display : 'flex', flexDirection : 'column'}},
@@ -251,6 +255,7 @@ export function gameSetupView(fromSettings: boolean, startVerify = false, which:
         checkTitle.textContent = title;
         checkTitle.style.color = ok === false ? 'var(--bad)' : 'var(--text)';
         checkReason.textContent = reason;
+        show(checkReason, reason !== '');
     }
 
     async function check() {
@@ -355,8 +360,12 @@ export function gameSetupView(fromSettings: boolean, startVerify = false, which:
         resultText.textContent =
             bad ? ('Repair downloads only these files again with your Steam account. ' + copies).trim()
                 : copies || 'Nothing needed fixing.';
-        resultList.textContent = r.problems.slice(0, 8).map(p => `${p.path}  (${p.issue})`).join('\n') +
-                                 (bad > 8 ? `\n...and ${bad - 8} more` : '');
+        resultList.replaceChildren(...r.problems.slice(0, 8).map(p => {
+            const name = h('span.file-name.nowrap', p.path.split(/[\\/]/).pop() || p.path);
+            tooltip(name, p.path);
+            return h('div.file-row', name, h('span.file-issue', p.issue));
+        }),
+                                   bad > 8 ? h('div.file-row', `and ${bad - 8} more`) : '');
         show(resultList, bad > 0);
         show(repairButton, bad > 0);
         notifyIfAway('Game files checked', resultTitle.textContent ?? '');
@@ -523,6 +532,9 @@ export function gameSetupView(fromSettings: boolean, startVerify = false, which:
             return;
         }
         if (ask !== moveAsk) return;
+        showMoveCheck(result);
+    }
+    function showMoveCheck(result: MoveCheck) {
         const bad = !!result.problem || !result.target;
         moveText.textContent =
             result.problem ??
@@ -742,6 +754,40 @@ export function gameSetupView(fromSettings: boolean, startVerify = false, which:
         previewProgress(p) {
             enterProgress();
             showProgress(p);
+        },
+        previewFolder(folder) {
+            checking?.cancel();
+            checking = null;
+            clearTimeout(checkTimer);
+            game.input.value = folder;
+            verifiedFolder = folder;
+            showCheck(true, which.name + ' found', '');
+            continueButton.disabled = false;
+            show(verifyButton, true);
+        },
+        previewVerify(p) {
+            show(verifyButton, false);
+            continueButton.disabled = true;
+            browseGame.disabled = game.input.disabled = true;
+            show(verifyProgress, true);
+            showVerifyProgress(p);
+        },
+        previewVerifyResult(r) { showVerifyResult(r); },
+        previewMove(folder, c) {
+            clearTimeout(moveTimer);
+            moveNow.textContent = 'Now in C:\\Games\\RWND\\' + which.name.replace(/ /g, '') + '.';
+            moveTo.input.value = folder;
+            showMoveCheck(c);
+        },
+        previewMoveProgress(p) {
+            show(moveButton, false);
+            show(moveText, false);
+            show(layout.back, false);
+            show(moveProgress, true);
+            moveTo.input.disabled = browseMove.disabled = true;
+            moving = {cancel() {}} as Call<any>;
+            showMoveProgress(p);
+            moving = null;
         },
     };
 }

@@ -1,5 +1,5 @@
 import {on, rpc} from '../bridge';
-import {h, icon, show, svg, tracked} from '../dom';
+import {closeModal, h, icon, openModal, show, svg, tracked} from '../dom';
 import {steamGlyph} from '../brand';
 import {CheckBox, textBox, tooltip} from '../controls';
 
@@ -78,7 +78,8 @@ export function outbreakDialog(signIn: (choice: SteamSignIn) => void, cancel: ()
     const close =
         h('button.link', {type : 'button', style : {fontSize : '14px', marginTop : '18px', alignSelf : 'flex-start'}},
           'Cancel') as HTMLButtonElement;
-    const closeX = h('button.chrome-button.ob-close', {type : 'button', title : 'Close'}, '') as HTMLButtonElement;
+    const closeX =
+        h('button.chrome-button.ob-close', {type : 'button', 'aria-label' : 'Close'}, '') as HTMLButtonElement;
 
     const headIcon = icon(texts.glyph, 'ob-icon');
     const headText = h('div.eyebrow.accent', tracked(texts.eyebrow));
@@ -199,6 +200,9 @@ export function outbreakDialog(signIn: (choice: SteamSignIn) => void, cancel: ()
     function attach() {
         open = true;
         show(el, true);
+        openModal(el, () => {
+            if (!waiting) dismiss();
+        });
         if (offs.length === 0)
             offs.push(on('steam.prompt', p => showPrompt(p.kind, p.email, p.retry)),
                       on('steam.qr', q => showQr(q.rows)));
@@ -224,6 +228,7 @@ export function outbreakDialog(signIn: (choice: SteamSignIn) => void, cancel: ()
         close() {
             open = false;
             show(el, false);
+            closeModal(el);
             offs.splice(0).forEach(off => off());
             reset();
         },

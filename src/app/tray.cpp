@@ -24,7 +24,7 @@ Tray::Tray() {
     wc.lpszClassName = L"RWND.Parabellum.Tray";
     RegisterClassExW(&wc);
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
-    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"RWND SL tray", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"RWND tray", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                             instance, this);
     if (hwnd_) {
         ChangeWindowMessageFilterEx(hwnd_, WM_TRAY, MSGFLT_ALLOW, nullptr);
@@ -59,7 +59,7 @@ void Tray::Add() {
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
     data.hIcon = icon_;
-    wcscpy_s(data.szTip, L"RWND SL");
+    wcscpy_s(data.szTip, L"RWND");
     Shell_NotifyIconW(NIM_ADD, &data);
     data.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &data);
@@ -161,7 +161,7 @@ LRESULT Tray::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
             HDC dc = GetDC(hwnd_);
             HGDIOBJ old = SelectObject(dc, item->itemID == Play ? bold_ : font_);
             std::wstring text = item->itemID == Play      ? playLabel_
-                                : item->itemID == Open    ? L"Open RWND SL"
+                                : item->itemID == Open    ? L"Open RWND"
                                 : item->itemID == SignOut ? signOutLabel_
                                                           : L"Quit";
             SIZE size;
@@ -199,7 +199,7 @@ LRESULT Tray::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 DeleteObject(hover);
             }
             std::wstring text = item->itemID == Play      ? playLabel_
-                                : item->itemID == Open    ? L"Open RWND SL"
+                                : item->itemID == Open    ? L"Open RWND"
                                 : item->itemID == SignOut ? signOutLabel_
                                                           : L"Quit";
             HGDIOBJ old = SelectObject(dc, item->itemID == Play ? bold_ : font_);

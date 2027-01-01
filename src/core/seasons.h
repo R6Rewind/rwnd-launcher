@@ -12,7 +12,7 @@ inline constexpr const char* Current = "parabellum";
 struct Known {
     const char* id;
 };
-inline constexpr Known KnownSeasons[] = {{"shadowlegacy"}, {"whitenoise"}};
+inline constexpr Known KnownSeasons[] = {{"whitenoise"}, {"shadowlegacy"}};
 const Known* Find(const std::string& id);
 
 struct Season {

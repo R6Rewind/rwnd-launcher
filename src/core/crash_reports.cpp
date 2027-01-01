@@ -35,6 +35,21 @@ bool UnexpectedExit(std::optional<uint32_t> code, bool hasDump) {
     return *code == 3 || *code == 0x40000015u || *code == 0x80000003u || (*code & 0xC0000000u) == 0xC0000000u;
 }
 
+bool TakeHang(const fs::path& gamePath, std::optional<uint32_t> code) {
+    const auto hang = gamePath / log_vault::HangName, dump = gamePath / log_vault::DumpName;
+    std::error_code ec;
+    if (!fs::is_regular_file(hang, ec)) return false;
+    if (code != 0u) {
+        if (!FileExists(dump))
+            fs::rename(hang, dump, ec);
+        else
+            fs::remove(hang, ec);
+        return true;
+    }
+    fs::remove(hang, ec);
+    return false;
+}
+
 void Save(const fs::path& directory, const Pending& report) {
     CreateDirectories(directory);
     const auto target = Record(directory, report.id);

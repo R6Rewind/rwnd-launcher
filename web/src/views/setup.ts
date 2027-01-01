@@ -26,14 +26,14 @@ export function setupView(): View {
     const openInstalled = h('button.link', {type : 'button', style : {marginTop : '16px', alignSelf : 'flex-start'}},
                             'Open the installed launcher instead') as HTMLButtonElement;
     show(openInstalled, existing !== null);
-    const content =
-        h('div', h('div.eyebrow.accent', tracked('SETUP')),
-          h('div.title', {style : {margin : '6px 0 8px'}}, existing ? 'Repair or reinstall' : 'Install RWND SL'),
-          h('div.body', 'Your game files stay where they are, and you only do this once. Updates install themselves.'),
-          h('div.eyebrow', {style : {margin : '28px 0 8px'}}, tracked('INSTALL LOCATION')), target, desktop.el,
-          startMenu.el, install, progress, error, openInstalled);
+    const content = h(
+        'div', h('div.eyebrow.accent', tracked('SETUP')),
+        h('div.title', {style : {margin : '6px 0 8px'}}, existing ? 'Repair or reinstall' : 'Install RWND'),
+        h('div.body', 'You only do this once. Updates install by themselves, and your game files stay where they are.'),
+        h('div.eyebrow', {style : {margin : '28px 0 8px'}}, tracked('INSTALL LOCATION')), target, desktop.el,
+        startMenu.el, install, progress, error, openInstalled);
     content.style.display = 'flex';
-    const layout = sideLayout(content);
+    const layout = sideLayout(content, {scroll : true});
     defaultButton(layout.el, () => install);
 
     const off = on('setup.progress', p => { progressText.textContent = p.text; });

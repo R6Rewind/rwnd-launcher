@@ -27,7 +27,7 @@ std::wstring ShowSignalName() {
     return L"Local\\RWND.Parabellum.Show." + Sid();
 }
 
-void Message(const std::wstring& text, const std::wstring& caption = L"RWND SL", UINT flags = MB_OK) {
+void Message(const std::wstring& text, const std::wstring& caption = L"RWND", UINT flags = MB_OK) {
     MessageBoxW(nullptr, text.c_str(), caption.c_str(), flags);
 }
 
@@ -53,11 +53,11 @@ int RelaunchElevated(const std::vector<std::wstring>& args) {
     if (ShellExecuteExW(&info)) return 0;
     if (GetLastError() == ERROR_CANCELLED) {
         if (!Is(args, {L"--tray"}))
-            Message(L"RWND SL runs as administrator. Open it again and choose Yes when Windows asks.", L"RWND SL",
+            Message(L"RWND runs as administrator. Open it again and choose Yes when Windows asks.", L"RWND",
                     MB_ICONINFORMATION);
         return 1;
     }
-    Message(L"RWND SL could not start as administrator.", L"RWND SL", MB_ICONERROR);
+    Message(L"RWND could not start as administrator.", L"RWND", MB_ICONERROR);
     return 1;
 }
 
@@ -71,15 +71,15 @@ int Uninstall(bool owns, bool silent, bool picked = false) {
             return 1;
         }
     }
-    const wchar_t* caption = L"Uninstall RWND SL";
+    const wchar_t* caption = L"Uninstall RWND";
     if (!owns) {
-        Message(L"Close RWND SL before uninstalling it.", caption);
+        Message(L"Close RWND before uninstalling it.", caption);
         return 1;
     }
     if (!picked &&
         MessageBoxW(
             nullptr,
-            L"Uninstall RWND SL?\n\nYour game folders are not touched. Saved logins and each account's game copy stay in your local app data so a reinstall picks up where you left off.",
+            L"Uninstall RWND?\n\nYour game folders are not touched. Saved logins and each account's game copy stay in your local app data so a reinstall picks up where you left off.",
             caption, MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return 0;
     try {
@@ -88,7 +88,7 @@ int Uninstall(bool owns, bool silent, bool picked = false) {
         Message(L"Uninstall did not finish: " + Widen(e.what()), caption, MB_ICONERROR);
         return 1;
     }
-    Message(L"RWND SL was uninstalled.", caption);
+    Message(L"RWND was uninstalled.", caption);
     return 0;
 }
 
@@ -158,9 +158,9 @@ void BringExistingToFront() {
         CloseHandle(signal);
         return;
     }
-    HWND window = FindWindowW(nullptr, L"RWND SL");
+    HWND window = FindWindowW(app::ShellWindowClass, nullptr);
     if (!window) {
-        Message(L"RWND SL is already open.");
+        Message(L"RWND is already open.");
         return;
     }
     ShowWindow(window, SW_RESTORE);
@@ -243,9 +243,9 @@ int Run(std::vector<std::wstring> args) {
         if (!setup) ListenForShowRequests();
         return controller.Run();
     } catch (const std::exception& e) {
-        Message(L"RWND SL could not start: " + Widen(e.what()) +
+        Message(L"RWND could not start: " + Widen(e.what()) +
                     L"\n\nCheck access to your Windows local app data folder, then try again.",
-                L"RWND SL", MB_ICONERROR);
+                L"RWND", MB_ICONERROR);
         return 1;
     }
 }

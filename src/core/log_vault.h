@@ -29,6 +29,7 @@ struct CrashBundles {
     fs::path withDump;
 };
 inline constexpr const wchar_t* DumpName = L"rwnd-crash.dmp";
+inline constexpr const wchar_t* HangName = L"rwnd-hang.dmp";
 std::optional<CrashBundles> SealCrash(const fs::path& root, std::optional<uint32_t> exitCode,
                                       const std::string& reason = "crash");
 std::string ExitCodeText(uint32_t code);

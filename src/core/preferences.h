@@ -4,6 +4,7 @@
 #include <string>
 
 #include "core/json.h"
+#include "core/overlay_key.h"
 
 namespace rwnd {
 
@@ -25,6 +26,16 @@ struct SeasonPrefs {
     static SeasonPrefs FromJson(const Json& json);
 };
 
+struct TrackerPrefs {
+    bool on = false;
+    std::optional<std::string> key;
+    std::optional<bool> hold;
+    std::optional<int> size;
+    std::optional<bool> tip;
+    Json ToJson() const;
+    static TrackerPrefs FromJson(const Json& json);
+};
+
 struct Preferences {
     std::string gamePath;
     bool trayHintShown = false;
@@ -44,6 +55,14 @@ struct Preferences {
     std::optional<std::string> overlayKey;
     bool setupSkipped = false;
     std::map<std::string, SeasonPrefs> seasons;
+    TrackerPrefs tracker;
+
+    std::string OverlayKey() const {
+        return overlay_key::Normalize(overlayKey.value_or(overlay_key::Default)).value_or(overlay_key::Default);
+    }
+    overlay_key::Tracker Tracker() const;
+    void SetOverlayKey(const std::string& text);
+    void ChangeTracker(const Json& change);
 
     static Preferences Load();
     void Save() const;

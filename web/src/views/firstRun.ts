@@ -177,6 +177,7 @@ export function firstRunView(which: GameTarget = PARA_BELLUM): FirstRunView {
         checkTitle.textContent = title;
         checkTitle.style.color = state === 'bad' ? 'var(--bad)' : 'var(--text)';
         checkReason.textContent = reason;
+        show(checkReason, reason !== '');
     }
 
     function apply(result: FolderCheck) {

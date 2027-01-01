@@ -59,9 +59,9 @@ bool EnsureWebView2Runtime(bool quiet) {
     if (RuntimePresent()) return true;
     if (quiet) return false;
     int choice = MessageBoxW(nullptr,
-                             L"RWND SL needs the Microsoft Edge WebView2 Runtime, which Windows normally includes.\n\n"
+                             L"RWND needs the Microsoft Edge WebView2 Runtime, which Windows normally includes.\n\n"
                              L"Install it now? Windows downloads it from Microsoft (about 2 MB to start).",
-                             L"RWND SL", MB_YESNO | MB_ICONINFORMATION);
+                             L"RWND", MB_YESNO | MB_ICONINFORMATION);
     if (choice != IDYES) {
         process::Open(L"https://developer.microsoft.com/microsoft-edge/webview2/");
         return false;
@@ -89,9 +89,9 @@ bool EnsureWebView2Runtime(bool quiet) {
         MessageBoxW(
             nullptr,
             (L"The WebView2 Runtime could not be installed (" + Widen(e.what()) +
-             L").\n\nInstall the \"Evergreen Bootstrapper\" from Microsoft's WebView2 page, then open RWND SL again.")
+             L").\n\nInstall the \"Evergreen Bootstrapper\" from Microsoft's WebView2 page, then open RWND again.")
                 .c_str(),
-            L"RWND SL", MB_ICONERROR);
+            L"RWND", MB_ICONERROR);
         process::Open(L"https://developer.microsoft.com/microsoft-edge/webview2/");
         return false;
     }

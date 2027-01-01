@@ -5,7 +5,12 @@ import {avatar, Progress} from '../controls';
 import {shell, type Snapshot, type View} from '../shell';
 import {defaultButton, sideLayout} from './side';
 
-export function loginView(adding: boolean, reauthenticate?: string): View {
+export interface LoginView extends View {
+    previewWaiting(): void;
+    previewError(text: string): void;
+}
+
+export function loginView(adding: boolean, reauthenticate?: string): LoginView {
     const heading = h('div.title', {style : {fontSize : '34px', margin : '6px 0 8px'}});
     const lead = h('div.body');
     const discordLabel = h('span', 'Continue with Discord');
@@ -24,9 +29,9 @@ export function loginView(adding: boolean, reauthenticate?: string): View {
     const knownList = h('div.known-list');
     const known = h('div.hidden', {style : {marginTop : '34px'}},
                     h('div.known-head', h('div.rule'), h('span.eyebrow', tracked('ACCOUNTS ON THIS PC'))), knownList);
-    const content = h('div', h('div.eyebrow.accent', tracked('OPERATION SHADOW LEGACY')), heading, lead, discord, steam,
+    const content = h('div', h('div.eyebrow.accent', tracked('OPERATION WHITE NOISE')), heading, lead, discord, steam,
                       waiting, error, known);
-    const layout = sideLayout(content);
+    const layout = sideLayout(content, {scroll : true});
     defaultButton(layout.el, () => discord);
     let signIn: Call<{remembered : boolean}>|null = null;
     let snapshot: Snapshot|null = null, steamOn = false, disposed = false;
@@ -49,7 +54,7 @@ export function loginView(adding: boolean, reauthenticate?: string): View {
                 : `${target.displayName}'s login expired. Sign in with the same Discord account to continue.`]
             : adding ? ['Add an account', steamOn ? "Switch accounts in your browser first if you're adding someone else."
                 : "Switch Discord accounts in your browser first if you're adding someone else."]
-            : snapshot.accounts.length === 0 ? ['Sign in to play', steamOn ? 'Sign in to play Shadow Legacy on RWND.' : 'Use your Discord account to play Shadow Legacy on RWND.']
+            : snapshot.accounts.length === 0 ? ['Sign in to play', steamOn ? 'Sign in to play White Noise on RWND.' : 'Use your Discord account to play White Noise on RWND.']
             : ['Welcome back', steamOn ? 'Choose an account, or sign in.' : 'Choose an account, or sign in with Discord.'];
         heading.textContent = title;
         lead.textContent = text;
@@ -115,20 +120,27 @@ export function loginView(adding: boolean, reauthenticate?: string): View {
                                 icon('', 'muted-icon')));
                 (row.lastElementChild!.lastElementChild as HTMLElement).style.color = 'var(--muted)';
                 row.onclick = async () => {
-                    await rpc('accounts.select', {id : account.playerId});
-                    const now = await rpc<Snapshot>('session.snapshot');
-                    if (now.accounts.find(a => a.playerId === account.playerId)?.hasRefresh)
-                        await shell.afterSignIn();
-                    else if (steamOn)
-                        shell.showLogin(false, account.playerId);
-                    else
-                        await signInAs(account.playerId);
+                    show(error, false);
+                    try {
+                        await rpc('accounts.select', {id : account.playerId});
+                        const now = await rpc<Snapshot>('session.snapshot');
+                        if (now.accounts.find(a => a.playerId === account.playerId)?.hasRefresh)
+                            await shell.afterSignIn();
+                        else if (steamOn)
+                            shell.showLogin(false, account.playerId);
+                        else
+                            await signInAs(account.playerId);
+                    } catch (e) {
+                        if (!disposed) showError(messageOf(e));
+                    }
                 };
                 knownList.append(row);
             }
             show(known, knownList.children.length > 0);
         }
-    })();
+    })().catch(e => {
+        if (!disposed) showError(messageOf(e));
+    });
 
     return {
         el : layout.el,
@@ -137,6 +149,11 @@ export function loginView(adding: boolean, reauthenticate?: string): View {
             providers.cancel();
             signIn?.cancel();
             layout.dispose();
-        }
+        },
+        previewWaiting() {
+            setEnabled(false);
+            show(waiting, true);
+        },
+        previewError(text) { showError(text); },
     };
 }

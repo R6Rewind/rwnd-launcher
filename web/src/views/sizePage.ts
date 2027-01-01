@@ -1,5 +1,5 @@
 import {on, rpc, isCanceled, messageOf} from '../bridge';
-import {h, icon, show, svg, tracked} from '../dom';
+import {closeModal, h, icon, openModal, show, svg, tracked} from '../dom';
 import {rBlock} from '../brand';
 import {AmbientBackdrop, MediaBackdrop} from '../backdrop';
 import {Progress} from '../controls';
@@ -79,6 +79,7 @@ export function sizePage(eyebrow: string, actions: HTMLElement, onChange: (size:
             const c = cards[size];
             c.el.classList.toggle('checked', size === value);
             c.gbText.textContent = sizeGb(size, target) + ' GB';
+            c.el.setAttribute('aria-pressed', String(size === value));
             const label = size === current ? 'CURRENT' : size === 'medium' && !current ? 'RECOMMENDED' : '';
             (c.chip.firstElementChild as HTMLElement).textContent = tracked(label);
             show(c.chip, label !== '');
@@ -142,9 +143,10 @@ export function sizeView(options: {embedded?: boolean; onClose?: () => void; tar
     const page = sizePage(which.season ? which.name.toUpperCase() + '  ·  GAME FILES' : 'GAME FILES', actions,
                           () => describe(), embedded, which);
     const leave = () => {
-        if (embedded)
+        if (embedded) {
+            closeModal(el);
             options.onClose?.();
-        else
+        } else
             shell.showHome();
     };
     const confirm = confirmDialog({eyebrow : 'GAME FILES', glyph : '', title : '', text : '', ok : 'Switch'});
@@ -152,10 +154,14 @@ export function sizeView(options: {embedded?: boolean; onClose?: () => void; tar
     const steam = outbreakDialog(choice => download(choice), () => call?.cancel(),
                                  {eyebrow : 'GAME FILES', glyph : '', title : '', text : ''});
     const closeX =
-        h('button.chrome-button.ob-close', {type : 'button', title : 'Close'}, '\uE8BB') as HTMLButtonElement;
+        h('button.chrome-button.ob-close', {type : 'button', 'aria-label' : 'Close'}, '\uE8BB') as HTMLButtonElement;
     const el =
         embedded ? h('div.ob-modal', h('div.ob-dialog.glass-strong.size-dialog', closeX, page.el), confirm.el, steam.el)
                  : h('div', {style : {position : 'absolute', inset : '0'}}, page.el, confirm.el, steam.el);
+    if (embedded)
+        queueMicrotask(() => openModal(el, () => {
+                           if (!call) leave();
+                       }));
     closeX.onclick = () => {
         if (!call) leave();
     };
@@ -165,15 +171,18 @@ export function sizeView(options: {embedded?: boolean; onClose?: () => void; tar
         });
     const down = (to: DownloadSize) => SIZES.indexOf(to) > SIZES.indexOf(current);
     const delta = (to: DownloadSize) => Math.abs(sizeGb(current, which) - sizeGb(to, which));
+    const deltaText = (gbs: number) => gbs >= 1 ? `${gbs} GB` : 'Less than 1 GB';
 
     function describe() {
         const to = page.value;
         switchButton.disabled = to === current || call !== null;
-        note.textContent = to === current || down(to) ? '' : `${delta(to)} GB from Steam.`;
+        note.textContent = to === current ? 'This is the size you have.'
+                           : down(to)     ? ''
+                                          : `${deltaText(delta(to))} from Steam.`;
     }
     const steamTexts = (to: DownloadSize, bytes?: number) => ({
         title : 'Download ' + SIZE_INFO[to].name,
-        text : `${bytes != null ? Math.max(1, gib(bytes)) : delta(to)} GB from Steam.`
+        text : `${deltaText(bytes != null ? gib(bytes) : delta(to))} from Steam.`
     });
     const gbText = (bytes: number) => bytes >= 1024 ** 3 ? `${gib(bytes)} GB` : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
     const confirmText = (to: DownloadSize, bytes: number) => ({

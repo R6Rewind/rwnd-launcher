@@ -1,4 +1,5 @@
 import {on, rpc} from './bridge';
+import {previewCrash} from './crashReporter';
 import {show, sleep} from './dom';
 import {shell} from './shell';
 import {firstRunView} from './views/firstRun';
@@ -34,7 +35,7 @@ function sample(home: ReturnType<typeof homeView>) {
         [
             {
                 id : '00000000-0000-4000-8000-000000000101',
-                title : 'Shadow Legacy servers are live',
+                title : 'White Noise is live',
                 body : 'Quick Play and Ranked queues are open on RWND.',
                 category : 'Announcement',
                 banner : true,
@@ -132,6 +133,15 @@ const SL_GAME = {
     MouseSensitivityMultiplier : 0.00223,
     FpsLimit : 144
 };
+const WN_GAME = {
+    GamePath : String.raw`D:\Games\RWND\WhiteNoise`,
+    DownloadSize : 'full',
+    MouseSensitivityMultiplier : 0.00223,
+    FpsLimit : 240,
+    WindowMode : 2,
+    Resolution : '1920x1080'
+};
+let closePreviewDialog: (() => void)|null = null;
 const SEASONS_PREINSTALL = [
     season('parabellum', 'Para Bellum', 'Y3S2', true, true),
     {...season('shadowlegacy', 'Shadow Legacy', 'Y5S3', false, false), canInstall : true}
@@ -202,9 +212,20 @@ const SAMPLE_LADDER = {
         };
     })
 };
+const WN_LADDER = {
+    season : 'WN1',
+    ladder : 'parabellum',
+    items : SAMPLE_LADDER.items.map(r => ({
+                                        ...r,
+                                        rank : r.rank === 'Champions'  ? 'Diamond'
+                                               : r.rank === 'Diamond'  ? 'Platinum I'
+                                               : r.rank === 'Silver V' ? 'Silver IV'
+                                                                       : r.rank
+                                    }))
+};
 const SAMPLE_MOTD = {
     id : 'm1',
-    text : 'Shadow Legacy is live. Ranked Season 2 starts now.',
+    text : 'White Noise is live. Ranked Season 3 starts now.',
     tone : 'info' as const,
     link : 'news'
 };
@@ -243,6 +264,99 @@ async function renderFirstRun(screen: string): Promise<boolean> {
         await view.ready;
         return view;
     };
+    const playerHome = async () => {
+        shell.busy = false;
+        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), wnSeasons(true), 1, 1,
+                                    {seasonSettings : SL_GAME, whitenoiseSettings : WN_GAME, leaderboard : WN_LADDER});
+        home.showSample(
+            sampleProfile,
+            [
+                {
+                    id : 'a',
+                    title : 'White Noise is live',
+                    body : 'Quick Play and Ranked queues are open on RWND.',
+                    category : 'Announcement',
+                    banner : true,
+                    severity : 'Info',
+                    publishAt : '',
+                    publishDate : nowDate(),
+                    publishTicks : 3
+                },
+                {
+                    id : 'b',
+                    title : 'Launcher 1.3.0: many small fixes for Home, the leaderboard and downloads on slow drives',
+                    category : 'Update',
+                    banner : false,
+                    severity : 'Info',
+                    publishAt : '',
+                    publishDate : nowDate(),
+                    publishTicks : 2,
+                    body :
+                        Array
+                            .from(
+                                {length : 9},
+                                (_, i) => `- Fix ${
+                                    i +
+                                    1}: a line of text that says what changed for players in this version of the launcher and the game.`)
+                            .join('\n')
+                },
+                {
+                    id : 'c',
+                    title : 'Servers restart tonight',
+                    body : 'Matches in progress finish first.',
+                    category : 'Maintenance',
+                    banner : false,
+                    severity : 'Warning',
+                    publishAt : '',
+                    publishDate : nowDate(),
+                    publishTicks : 1
+                }
+            ],
+            sampleFriends, samplePresence);
+        return home;
+    };
+    const wnSeasons = (open: boolean, installed = true) =>
+        [releaseSeasons(true)[1],
+         {...season('whitenoise', 'White Noise', 'Y2S4', false, open, installed), canInstall : true, open},
+         releaseSeasons(true)[0]];
+    const wnHome = async (open: boolean, extra: object = {}) => {
+        shell.busy = false;
+        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), wnSeasons(open), 1, 1, {
+            seasonSettings : SL_GAME,
+            whitenoiseSettings : WN_GAME,
+            leaderboard : open ? WN_LADDER : SAMPLE_LADDER,
+            overlayKey : 'Shift+F2',
+            ...extra
+        });
+        home.previewSeason('whitenoise');
+        return home;
+    };
+    const addons = async (tracker: object = {}) => {
+        const home = await wnHome(true, {tracker});
+        home.openAddons();
+        await sleep(200);
+    };
+    const capture = (root: string, code?: string, more: KeyboardEventInit = {}) => {
+        document.querySelector<HTMLElement>(root + ' .key-capture')!.click();
+        if (code)
+            window.dispatchEvent(new KeyboardEvent(
+                'keydown', {key : code, code, shiftKey : true, bubbles : true, cancelable : true, ...more}));
+    };
+    const setupFor = async (move: boolean) => {
+        shell.busy = false;
+        await rpc('preview.session', {
+            accounts : 1,
+            gamePath : '',
+            outbreak : READY_SAMPLE,
+            seasons : wnSeasons(true),
+            whitenoiseSettings : {...WN_GAME, GamePath : ''}
+        });
+        const v = gameSetupView(true, false, {season : 'whitenoise', name : 'White Noise'}, move);
+        shell.show(v);
+        await v.ready;
+        return v;
+    };
+    const toastLater = (run: () => void) => { setTimeout(run, 500); };
     const firstRun = async () => {
         await rpc('preview.session', {accounts : 1, gamePath : '-', outbreak : OUTBREAK_SAMPLE});
         const view = firstRunView();
@@ -378,10 +492,14 @@ async function renderFirstRun(screen: string): Promise<boolean> {
         (await homeWith(OUTBREAK_SAMPLE, 'medium')).previewOutbreakSteam();
         return true;
     case '23-gear-fps-limit-on':
-        (await homeWith(READY_SAMPLE, 'medium', 0.00223, 144)).previewGearMenu();
+        (await homeWith(READY_SAMPLE, 'medium', 0.00223, 144, null, null, null, 1, {
+            seasonSettings : SL_GAME
+        })).previewGearMenu();
         return true;
     case '23-gear-fps-limit-off':
-        (await homeWith(READY_SAMPLE, 'medium', 0.00223, null)).previewGearMenu();
+        (await homeWith(READY_SAMPLE, 'medium', 0.00223, null, null, null, null, 1, {
+            seasonSettings : {...SL_GAME, FpsLimit : null}
+        })).previewGearMenu();
         return true;
     case '22-gear-mouse-multiplier':
         (await homeWith(READY_SAMPLE, 'medium', 0.00223)).previewGearMenu();
@@ -578,6 +696,51 @@ async function renderFirstRun(screen: string): Promise<boolean> {
         document.querySelector('.play')?.classList.add('hover');
         return true;
     }
+    case 'a1-addons-off':
+        await addons();
+        return true;
+    case 'a2-addons-on':
+        await addons({On : true});
+        return true;
+    case 'a3-addons-key':
+        await addons({On : true});
+        capture('.addon');
+        return true;
+    case 'a4-addons-key-clash':
+        await addons({On : true});
+        capture('.addon', 'F2');
+        return true;
+    case 'a5-addons-own':
+        await addons({On : true, Key : 'Ctrl+Alt+Shift+PageDown', Hold : true, Size : 125, Tip : false});
+        return true;
+    case 'a6-settings-key-clash': {
+        const home = await wnHome(true, {tracker : {On : true}});
+        home.openSettings();
+        await sleep(200);
+        capture('.settings', 'F3');
+        return true;
+    }
+    case 'a7-sign-in-tower':
+        await rpc('preview.session', {accounts : 0, gamePath : '', steam : true});
+        shell.show(loginView(false));
+        return true;
+    case 'a8-home-whitenoise':
+        sample(await wnHome(true));
+        return true;
+    case 'a9-addons-key-covered': {
+        const home = await wnHome(true, {tracker : {On : true}, overlayKey : 'Ctrl+Shift+ScrollLock'});
+        home.openAddons();
+        await sleep(200);
+        capture('.addon', 'ScrollLock', {ctrlKey : true, altKey : true});
+        return true;
+    }
+    case 'a10-settings-key-covered': {
+        const home = await wnHome(true, {tracker : {On : true, Key : 'Ctrl+Alt+Shift+ScrollLock'}});
+        home.openSettings();
+        await sleep(200);
+        capture('.settings', 'ScrollLock');
+        return true;
+    }
     case 'w1-whitenoise-player': {
         shell.busy = false;
         const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
@@ -592,13 +755,30 @@ async function renderFirstRun(screen: string): Promise<boolean> {
         home.previewSeason('whitenoise');
         return true;
     }
-    case 's8-motd': {
+    case 's8-motd':
+        (await playerHome()).previewMotd(SAMPLE_MOTD);
+        return true;
+    case 'n1-first-open':
+    case 'n2-first-open-install':
+    case 'n3-shadow-legacy':
+    case 'n4-no-answer': {
         shell.busy = false;
-        const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
-                                    {seasonSettings : SL_GAME, leaderboard : SAMPLE_LADDER});
-        home.previewMotd(SAMPLE_MOTD);
+        localStorage.setItem('rwnd.season.played', 'shadowlegacy');
+        if (screen === 'n3-shadow-legacy') localStorage.setItem('rwnd.season.seen', 'whitenoise');
+        if (screen === 'n4-no-answer')
+            localStorage.setItem('rwnd.season.open.whitenoise', '["10000000-0000-4000-8000-000000000001"]');
+        const installed = screen !== 'n2-first-open-install';
+        await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'),
+                       screen === 'n4-no-answer' ? null : wnSeasons(true, installed), 1, 1, {
+                           seasonSettings : SL_GAME,
+                           leaderboard : screen === 'n3-shadow-legacy' ? SAMPLE_LADDER : WN_LADDER,
+                           ...(installed ? {whitenoiseSettings : WN_GAME} : {})
+                       });
         return true;
     }
+    case 'n5-leaderboard':
+        (await playerHome()).previewLeaderboard(WN_LADDER);
+        return true;
     case 'u0-settings-uninstall-row': {
         shell.busy = false;
         const home = await homeWith(READY_SAMPLE, 'medium', null, null, servers('na', 'eu'), releaseSeasons(true), 1, 1,
@@ -617,6 +797,13 @@ async function renderFirstRun(screen: string): Promise<boolean> {
                                     {leaderboard : SAMPLE_LADDER});
         const GB = 1024 ** 3;
         const items = [
+            {
+                id : 'whitenoise',
+                name : 'White Noise',
+                path : String.raw`D:\Games\RWND\WhiteNoise`,
+                bytes : 49.3 * GB,
+                blocked : null
+            },
             {
                 id : 'shadowlegacy',
                 name : 'Shadow Legacy',
@@ -646,10 +833,228 @@ async function renderFirstRun(screen: string): Promise<boolean> {
             }
         ];
         home.previewUninstall({items, running : screen === 'u3-uninstall-refused'},
-                              screen === 'u1-uninstall-pick'      ? [ 'shadowlegacy', 'parabellum' ]
-                              : screen === 'u2-uninstall-confirm' ? [ 'shadowlegacy', 'parabellum', 'launcher' ]
-                                                                  : [],
+                              screen === 'u1-uninstall-pick' ? [ 'shadowlegacy', 'parabellum' ]
+                              : screen === 'u2-uninstall-confirm'
+                                  ? [ 'whitenoise', 'shadowlegacy', 'parabellum', 'launcher' ]
+                                  : [],
                               screen === 'u2-uninstall-confirm');
+        return true;
+    }
+    case 'w3-whitenoise-installed-locked':
+        (await wnHome(false));
+        return true;
+    case 'w4-whitenoise-open':
+        (await wnHome(true));
+        return true;
+    case 'w5-whitenoise-gear':
+        (await wnHome(true)).previewGearMenu();
+        return true;
+    case 'w6-whitenoise-size': {
+        const v = (await wnHome(true)).previewSize();
+        await v.ready;
+        v.previewPick('medium');
+        return true;
+    }
+    case 'w7-whitenoise-install': {
+        await rpc('preview.session', {accounts : 1, gamePath : '', outbreak : READY_SAMPLE, seasons : wnSeasons(true)});
+        const v = firstRunView({season : 'whitenoise', name : 'White Noise'});
+        shell.show(v);
+        await v.ready;
+        v.previewCheck({ok : false, title : 'Not installed yet', reason : '', folder : null, kind : 'missing'},
+                       String.raw`D:\Games\RWND\WhiteNoise`);
+        return true;
+    }
+    case 'x01-move-game':
+    case 'x02-move-progress': {
+        const v = await setupFor(true);
+        v.previewMove(String.raw`E:\Games`, {
+            target : String.raw`E:\Games\WhiteNoise`,
+            bytes : 48.8 * 1024 ** 3,
+            free : 412 * 1024 ** 3,
+            sameDrive : false,
+            problem : null
+        });
+        if (screen === 'x02-move-progress')
+            v.previewMoveProgress({
+                stage : 'Copying',
+                fraction : 0.37,
+                detail : String.raw`datapc64_merged_bnk_000000006_textures3.forge`
+            });
+        return true;
+    }
+    case 'x03-verify-running':
+    case 'x04-verify-good':
+    case 'x05-verify-damaged':
+    case 'x35-change-folder': {
+        const v = await setupFor(false);
+        v.previewFolder(String.raw`D:\Games\RWND\WhiteNoise`);
+        if (screen === 'x03-verify-running')
+            v.previewVerify({
+                stage : 'Checking game files',
+                fraction : 0.62,
+                detail : 'datapc64_merged_bnk_000000006_textures3.forge'
+            });
+        if (screen === 'x04-verify-good')
+            v.previewVerifyResult({folder : '', checked : 1184, problems : [], copies : 1, fixed : 0, fixedFiles : []});
+        if (screen === 'x05-verify-damaged')
+            v.previewVerifyResult({
+                folder : '',
+                checked : 1184,
+                copies : 2,
+                fixed : 3,
+                fixedFiles : [],
+                problems : [
+                    'datapc64_merged_bnk_000000006_textures3.forge', 'datapc64_merged_bnk_mesh.forge',
+                    'videos\\events\\y2s4_operator_intro_long_name_for_wrapping.bk2'
+                ].map((path, i) => ({path, issue : i === 1 ? 'missing' : 'damaged'}))
+            });
+        return true;
+    }
+    case 'x06-game-running':
+        (await playerHome()).previewAccount({inGame : true});
+        return true;
+    case 'x07-stop-confirm':
+        (await playerHome()).previewAccount({inGame : true}, true);
+        return true;
+    case 'x08-sign-in-needed':
+        (await playerHome()).previewAccount({canSignInSilently : false});
+        return true;
+    case 'x09-news':
+        (await playerHome()).previewNews('sample');
+        return true;
+    case 'x10-news-empty':
+        (await playerHome()).previewNews('empty');
+        return true;
+    case 'x11-news-error':
+        (await playerHome()).previewNews('error');
+        return true;
+    case 'x12-toast':
+        await playerHome();
+        toastLater(() => shell.showToast('Player1 connected.'));
+        return true;
+    case 'x13-toast-action':
+        await playerHome();
+        toastLater(() => shell.showToast('Damaged textures removed. Repair to get them back.',
+                                         {label : 'Repair', run : () => {}}));
+        return true;
+    case 'x14-toast-long':
+        await playerHome();
+        toastLater(
+            () => shell.showToast(
+                "Couldn't update the launcher (The server took too long to answer. Check your connection and try again). Continuing with v1.3.0."));
+        return true;
+    case 'x15-tooltip-long': {
+        await rpc('preview.session', {accounts : 1, gamePath : ''});
+        const v = gameSetupView(false);
+        shell.show(v);
+        await v.ready;
+        v.previewSteam();
+        document.querySelector('.ob-modal:not(.hidden)')?.classList.add('hidden');
+        const about = [...document.querySelectorAll<HTMLElement>('button.link') ].find(
+            b => b.textContent?.includes('About this download'));
+        const r = about?.getBoundingClientRect();
+        if (about && r) about.dispatchEvent(new MouseEvent('mouseenter', {clientX : r.left + 60, clientY : r.top + 8}));
+        return true;
+    }
+    case 'x16-leaderboard-error':
+        (await playerHome()).previewLeaderboardError();
+        return true;
+    case 'x17-friends-empty': {
+        const home = await playerHome();
+        home.showSample(sampleProfile, [], {friends : [], requests : []}, {onlinePlayers : 0, players : []});
+        return true;
+    }
+    case 'x18-friends-search':
+        (await playerHome()).previewSearch('no', [
+            {username : 'NorthernLight', avatarUrl : null, online : true},
+            {username : 'nomad_main_of_the_year', avatarUrl : null, online : false}
+        ]);
+        return true;
+    case 'x19-friends-online':
+        (await playerHome()).previewSocialTab(true);
+        return true;
+    case 'x20-friends-requests-open': {
+        const home = await playerHome();
+        sample(home);
+        home.previewSocialTab(false, true);
+        return true;
+    }
+    case 'x21-crash':
+    case 'x22-launch-failed':
+        await playerHome();
+        closePreviewDialog = previewCrash(screen === 'x21-crash' ? 'crash' : 'launch-failed');
+        return true;
+    case 'x23-uninstall-game':
+        (await playerHome()).previewUninstallGame('White Noise', 'Frees 49 GB. Saves and logins stay.');
+        return true;
+    case 'x24-account-menu-player':
+        await (await playerHome()).openAccountMenu();
+        return true;
+    case 'x25-settings-bottom': {
+        (await playerHome()).openSettings();
+        await sleep(300);
+        const page = document.querySelector('.page.scroll:not(.hidden)');
+        if (page) page.scrollTop = page.scrollHeight;
+        return true;
+    }
+    case 'x26-gear-invalid':
+        (await playerHome()).previewGearInvalid();
+        return true;
+    case 'x27-messages-empty': {
+        const home = await playerHome();
+        home.previewMessages({available : true, connected : true, friends : []}, '', []);
+        home.previewMessagesPage();
+        return true;
+    }
+    case 'x28-messages-off': {
+        const home = await playerHome();
+        home.previewMessages({available : false, connected : false, friends : []}, '', []);
+        home.previewMessagesPage();
+        return true;
+    }
+    case 'x29-update-downloading':
+        await playerHome();
+        shell.previewUpdating(42);
+        return true;
+    case 'x30-recent-matches': {
+        const home = await playerHome();
+        sample(home);
+        document.querySelector<HTMLElement>('.recent-button:not(.open)')?.click();
+        await sleep(300);
+        document.querySelectorAll<HTMLElement>('.page.scroll').forEach(p => { p.scrollTop = p.scrollHeight; });
+        return true;
+    }
+    case 'x31-login-waiting':
+    case 'x32-login-error':
+    case 'x33-login-again': {
+        await rpc('preview.session', {accounts : screen === 'x33-login-again' ? 1 : 0, gamePath : '', steam : true});
+        const v = loginView(false, screen === 'x33-login-again' ? '10000000-0000-4000-8000-000000000001' : undefined);
+        shell.show(v);
+        await sleep(300);
+        if (screen === 'x31-login-waiting') v.previewWaiting();
+        if (screen === 'x32-login-error') v.previewError('Sign-in was cancelled or timed out. Try again.');
+        return true;
+    }
+    case 'x34-long-names': {
+        const home = await playerHome();
+        const long = 'WWWWMMMMWWWWMMMMWWWWMMMM';
+        home.previewAccount({displayName : long});
+        home.showSample({...sampleProfile, displayName : long}, [], {
+            friends : [ friend(long, true), friend('Mr_' + long, false) ],
+            requests : [ {person : {username : long + '2', avatarUrl : null, online : true}, direction : 'Incoming'} ]
+        },
+                        {
+                            onlinePlayers : 1234,
+                            players : [ online(long, 'InMatch', {
+                                map : 'Hereford Base (Rework)',
+                                playlist : 'Ranked',
+                                round : 10,
+                                totalRounds : 12,
+                                score : 0,
+                                kills : 13,
+                                deaths : 11
+                            }) ]
+                        });
         return true;
     }
     case '28-servers-launch-progress':
@@ -687,8 +1092,12 @@ const samplePresence = {
 };
 
 async function render(screen: string) {
+    localStorage.clear();
     show(document.getElementById('overlay')!, false);
     show(document.getElementById('toast')!, false);
+    show(document.getElementById('tooltip')!, false);
+    closePreviewDialog?.();
+    closePreviewDialog = null;
     const session = (accounts: number, gamePath?: string) =>
         rpc('preview.session', {accounts, gamePath : gamePath ?? ''});
     if (!(await renderFirstRun(screen))) switch (/^4[a-z]-home$/.test(screen) ? '4-home' : screen) {
@@ -806,12 +1215,8 @@ async function render(screen: string) {
         case '7-update-available': {
             await session(1);
             shell.show(homeView(false));
-            shell.previewUpdatePrompt({
-                version : '1.0.5',
-                url : 'https://example.invalid/',
-                size : 1,
-                notes : 'In-game overlay matches the new design'
-            });
+            shell.previewUpdatePrompt(
+                {version : '1.3.1', url : 'https://example.invalid/', size : 1, notes : 'Small fixes'});
             break;
         }
         case '6-settings': {

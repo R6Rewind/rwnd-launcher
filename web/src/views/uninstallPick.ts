@@ -1,5 +1,5 @@
 import {rpc, isCanceled, messageOf} from '../bridge';
-import {h, icon, show, tracked} from '../dom';
+import {closeModal, h, icon, openModal, show, tracked} from '../dom';
 import {CheckBox, Progress, tooltip} from '../controls';
 
 export interface UninstallItem {
@@ -20,9 +20,10 @@ export const sizeText = (bytes: number) => bytes >= 10 * 1024 ** 3 ? `${Math.rou
 
 export function uninstallPicker(
     opts: {busy: () => boolean; setBusy : (v: boolean) => void; toast : (text: string) => void; done : () => void}) {
-    const close = h('button.chrome-button.ob-close', {type : 'button', title : 'Close'}, '') as HTMLButtonElement;
+    const close =
+        h('button.chrome-button.ob-close', {type : 'button', 'aria-label' : 'Close'}, '') as HTMLButtonElement;
     const title = h('div.title', {style : {fontSize : '22px', marginTop : '6px'}}, 'Uninstall');
-    const list = h('div.uninstall-list');
+    const list = h('div.uninstall-list.scroll');
     const note = h('div.body.uninstall-note');
     const progress = new Progress();
     progress.el.classList.add('uninstall-progress');
@@ -68,7 +69,8 @@ export function uninstallPicker(
         if (!data.items.length) list.append(h('div.body', 'Nothing to uninstall.'));
         note.textContent = data.running ? 'Close the game first.' : '';
         note.classList.toggle('bad', data.running);
-        ok.textContent = 'Uninstall';
+        ok.className = 'btn primary';
+        ok.textContent = 'Next';
         cancel.textContent = data.items.length ? 'Cancel' : 'Close';
         show(ok, data.items.length > 0);
         show(progress.el, false);
@@ -89,11 +91,12 @@ export function uninstallPicker(
         note.textContent =
             `Frees ${sizeText(total)}. This can't be undone.` + (launcher ? ' RWND closes when it is done.' : '');
         note.classList.remove('bad');
+        ok.className = 'btn danger-fill';
         ok.textContent = 'Uninstall';
         cancel.textContent = 'Back';
         show(ok, true);
         ok.disabled = false;
-        ok.focus();
+        cancel.focus();
     }
 
     function renderWorking() {
@@ -110,17 +113,14 @@ export function uninstallPicker(
     function hide() {
         if (step === 'working') return;
         show(el, false);
-        document.removeEventListener('keydown', onKey, true);
+        closeModal(el);
     }
-    function onKey(e: KeyboardEvent) {
-        if (e.key === 'Escape' && !el.classList.contains('hidden')) {
-            e.stopPropagation();
-            if (step === 'confirm')
-                renderPick();
-            else
-                hide();
-        }
-    }
+    const escape = () => {
+        if (step === 'confirm')
+            renderPick();
+        else
+            hide();
+    };
 
     async function run() {
         const ids = picked().map(i => i.id);
@@ -164,7 +164,8 @@ export function uninstallPicker(
         show(close, true);
         renderPick();
         show(el, true);
-        document.addEventListener('keydown', onKey, true);
+        openModal(el, escape);
+        (list.querySelector<HTMLElement>('[tabindex="0"]') ?? cancel).focus();
     }
 
     return {

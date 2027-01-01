@@ -26,7 +26,7 @@ std::string AccountManager::LimitMessage() const {
                                          : std::to_string(limit_)) +
                " accounts. Sign out of one first.";
     auto entries = Entries();
-    return "RWND SL holds one account per PC. Sign out of " +
+    return "RWND holds one account per PC. Sign out of " +
            (entries.empty() ? std::string("it") : entries.front().displayName) + " first.";
 }
 

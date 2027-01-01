@@ -24,6 +24,7 @@
 #include "core/runtime_check.h"
 #include "core/save_recovery.h"
 #include "core/season_game.h"
+#include "core/season_ini.h"
 #include "core/season_names.h"
 #include "core/seasons.h"
 #include "core/process.h"
@@ -287,20 +288,22 @@ fs::path Controller::Instances() const {
 fs::path Controller::CopiesFolder() {
     {
         std::lock_guard lock(seasonRootMutex_);
-        if (!seasonRoot_.empty()) return seasonRoot_;
+        if (!seasonRoots_.empty()) return seasonRoots_.front();
     }
     return Instances();
 }
 
 void Controller::UpdateSeasonRoot(const Preferences& prefs) {
-    fs::path root;
-    if (auto it = prefs.seasons.find(sl_play::Season); it != prefs.seasons.end() && !Trim(it->second.gamePath).empty())
-        try {
-            root = sl_play::InstancesRoot(FullPath(Widen(Trim(it->second.gamePath))).wstring());
-        } catch (...) {
-        }
+    std::vector<fs::path> roots;
+    for (const sl_play::Rules* rules : {&sl_play::ShadowLegacyRules(), &sl_play::WhiteNoiseRules()})
+        if (auto it = prefs.seasons.find(rules->season);
+            it != prefs.seasons.end() && !Trim(it->second.gamePath).empty())
+            try {
+                roots.push_back(sl_play::InstancesRoot(FullPath(Widen(Trim(it->second.gamePath))).wstring(), *rules));
+            } catch (...) {
+            }
     std::lock_guard lock(seasonRootMutex_);
-    seasonRoot_ = root;
+    seasonRoots_ = std::move(roots);
 }
 
 void Controller::SavePrefs(const std::function<void(Preferences&)>& change) {
@@ -323,12 +326,12 @@ std::map<Guid, InstanceProcess> Controller::Running() {
             all.merge(GameInstanceGuard::Running(home));
         } catch (const Error&) {
         }
-    fs::path season;
+    std::vector<fs::path> seasons;
     {
         std::lock_guard lock(seasonRootMutex_);
-        season = seasonRoot_;
+        seasons = seasonRoots_;
     }
-    if (!season.empty()) try {
+    for (auto& season : seasons) try {
             all.merge(GameInstanceGuard::Running(season));
         } catch (const Error&) {
         }
@@ -593,6 +596,12 @@ Json Controller::AccountJson(const RememberedAccount& a, const std::map<Guid, In
             {"gameStartTicks", game != running.end() ? Json(game->second.startUtcTicks) : Json(nullptr)}};
 }
 
+static Json TrackerJson(const Preferences& prefs) {
+    const overlay_key::Tracker t = prefs.Tracker();
+    return {{"on", t.on},     {"key", t.key},   {"defaultKey", overlay_key::TrackerKeyFor(prefs.OverlayKey())},
+            {"hold", t.hold}, {"size", t.size}, {"tip", t.tip}};
+}
+
 Json Controller::Snapshot() {
     std::lock_guard lock(sessionMutex_);
     auto running = Running();
@@ -619,7 +628,8 @@ Json Controller::Snapshot() {
               {"fpsLimit", prefs_.fpsLimit ? Json(*prefs_.fpsLimit) : Json(nullptr)},
               {"windowMode", prefs_.windowMode ? Json(*prefs_.windowMode) : Json(nullptr)},
               {"resolution", prefs_.resolution ? Json(*prefs_.resolution) : Json(nullptr)},
-              {"overlayKey", prefs_.overlayKey.value_or(overlay_key::Default)}}},
+              {"overlayKey", prefs_.overlayKey.value_or(overlay_key::Default)},
+              {"tracker", TrackerJson(prefs_)}}},
             {"instances", Narrow(CopiesFolder().wstring())},
             {"outbreak", OutbreakJson()},
             {"seasonGames", SeasonGamesJson()},
@@ -926,7 +936,7 @@ void Controller::Register() {
         fs::path exe = Installation::Install(
             Widen(Str(p, "folder").value_or("")), Bool(p, "desktop"), Bool(p, "startMenu"),
             [this](const std::string& stage) { shell_->Emit("setup.progress", {{"text", stage + "..."}}); });
-        shell_->Emit("setup.progress", {{"text", "Done. Starting RWND SL..."}});
+        shell_->Emit("setup.progress", {{"text", "Done. Starting RWND..."}});
         process::Start(exe, {L"--after", std::to_wstring(GetCurrentProcessId())}, exe.parent_path());
         PostToUi([this] { Quit(); });
         return nullptr;
@@ -987,9 +997,10 @@ void Controller::Register() {
     });
     s.On("social.load", [this](const Json& p, const CancelToken& cancel) -> Json {
         Json presence = nullptr;
+        const std::string season = Str(p, "season").value_or("");
         std::thread presenceThread([&] {
             try {
-                presence = api_->Presence(cancel);
+                presence = api_->Presence(cancel, season);
             } catch (const Error&) {
             }
         });
@@ -1142,8 +1153,9 @@ void Controller::Register() {
         for (auto& s : seasons::Parse(*list))
             if (s.id == which) access = s.access;
         if (!access) Throw(ErrorKind::InvalidOperation, "Not open yet.");
-        if (which != sl_play::Season) Throw(ErrorKind::InvalidOperation, "Not open yet.");
-        return PlayShadowLegacy(id, cancel);
+        if (which == sl_play::Season) return PlaySeason(id, sl_play::ShadowLegacyRules(), cancel);
+        if (which == sl_play::WhiteNoiseRules().season) return PlaySeason(id, sl_play::WhiteNoiseRules(), cancel);
+        Throw(ErrorKind::InvalidOperation, "Not open yet.");
     });
 
     s.On("home.extras", [this](const Json& p, const CancelToken& cancel) -> Json {
@@ -1151,7 +1163,7 @@ void Controller::Register() {
         auto id = GetGuid(p, "id");
         if (mode_ == StartMode::Preview || !id) return out;
         try {
-            out["matches"] = api_->RecentMatches(*id, cancel);
+            out["matches"] = api_->RecentMatches(*id, cancel, Str(p, "season").value_or(""));
         } catch (const Error& e) {
             if (e.kind == ErrorKind::Canceled) throw;
         }
@@ -1167,7 +1179,7 @@ void Controller::Register() {
             if (!sample.is_object()) return {{"loading", true}};
             return sample;
         }
-        return api_->Leaderboard(Str(p, "search").value_or(""), cancel);
+        return api_->Leaderboard(Str(p, "search").value_or(""), cancel, Str(p, "season").value_or(""));
     });
     s.On("motd.get", [this](const Json&, const CancelToken& cancel) -> Json {
         if (mode_ == StartMode::Preview) {
@@ -1217,14 +1229,14 @@ void Controller::Register() {
             step("Checking your account", "Confirming " + account->displayName + " with RWND...");
             fs::path source = FullPath(Trim(Prefs().gamePath));
             {
-                fs::path season;
+                std::vector<fs::path> seasons;
                 {
                     std::lock_guard lock(seasonRootMutex_);
-                    season = seasonRoot_;
+                    seasons = seasonRoots_;
                 }
                 bool seasonRunning = false;
-                if (!season.empty()) try {
-                        seasonRunning = GameInstanceGuard::Running(season).contains(id);
+                for (auto& season : seasons) try {
+                        seasonRunning = seasonRunning || GameInstanceGuard::Running(season).contains(id);
                     } catch (const Error&) {
                     }
                 if (seasonRunning)
@@ -1325,11 +1337,17 @@ void Controller::Register() {
                 Preferences prefs = Prefs();
                 first_run::Size size = first_run::ParseSize(prefs.downloadSize);
                 bool settingsBlocked = false;
+                const fs::path settingsIni = season_ini::InUse(id.D());
+                if (const std::string line = season_ini::BeforePlay(
+                        settingsIni, season_ini::CopiesFolder(InstanceFolders::DataDirectory(), id.D()), "parabellum");
+                    !line.empty()) {
+                    play_content::ContentLog copyLog;
+                    copyLog.Line(line);
+                    copyLog.Write(root);
+                }
                 if (size != first_run::Size::Full || prefs.mouseMultiplier || prefs.fpsLimit || prefs.windowMode ||
                     prefs.resolution) {
                     try {
-                        fs::path settingsIni = KnownFolder(&FOLDERID_Documents) / L"My Games" / L"Rainbow Six - Siege" /
-                                               Widen(id.D()) / L"GameSettings.ini";
                         std::string before = FileExists(settingsIni) ? ReadAllText(settingsIni) : std::string();
                         const std::string capped = first_run::CapTexturePreset(before, size);
                         std::string after = capped;
@@ -1446,13 +1464,19 @@ void Controller::Register() {
         }
         const DisplayChange display = ParseDisplayChange(p);
         std::optional<std::string> overlayKey;
-        if (const Json* k = Field(p, "overlayKey"); k && !k->is_null()) {
-            std::string text = k->is_string() ? k->get<std::string>() : std::string();
-            overlayKey = overlay_key::Normalize(text);
-            if (!overlayKey) Throw(ErrorKind::Argument, overlay_key::Refusal(text));
+        if (const Json* k = Field(p, "overlayKey"); k && !k->is_null())
+            overlayKey = k->is_string() ? k->get<std::string>() : std::string();
+        const Json* tracker = Field(p, "tracker");
+        auto keysAndAddons = [&](Preferences& prefs) {
+            if (overlayKey) prefs.SetOverlayKey(*overlayKey);
+            if (tracker) prefs.ChangeTracker(*tracker);
+        };
+        {
+            Preferences tried = Prefs();
+            keysAndAddons(tried);
         }
         SavePrefs([&](Preferences& prefs) {
-            if (overlayKey) prefs.overlayKey = *overlayKey;
+            keysAndAddons(prefs);
             if (mouse) prefs.mouseMultiplier = *mouse;
             if (fps) prefs.fpsLimit = *fps;
             if (display.windowMode) prefs.windowMode = *display.windowMode;
@@ -1749,11 +1773,13 @@ void Controller::Register() {
         first_run::LinkIntoCopies(game, roots, to);
         for (auto& account : accounts_->Entries()) {
             try {
-                fs::path ini = KnownFolder(&FOLDERID_Documents) / L"My Games" / L"Rainbow Six - Siege" /
-                               Widen(account.playerId.D()) / L"GameSettings.ini";
+                const std::string player = account.playerId.D();
+                const fs::path ini = season_ini::FileOf(
+                    season_ini::InUse(player), season_ini::CopiesFolder(InstanceFolders::DataDirectory(), player),
+                    "parabellum");
                 if (!FileExists(ini)) continue;
                 std::string before = ReadAllText(ini), after = first_run::LiftTexturePreset(before, from, to);
-                if (after != before) WriteAllText(ini, after);
+                if (after != before) first_run::WriteGameSettings(ini, after);
             } catch (const Error&) {
             }
         }
@@ -2025,11 +2051,17 @@ void Controller::Register() {
             std::lock_guard lock(sessionMutex_);
             prefs_.overlayKey = overlay_key::Normalize(*key);
         }
+        if (const Json* t = Field(p, "tracker"); t && t->is_object()) {
+            std::lock_guard lock(sessionMutex_);
+            prefs_.tracker = TrackerPrefs::FromJson(*t);
+        }
         {
             const Json* sample = Field(p, "seasonSettings");
             std::lock_guard lock(sessionMutex_);
             prefs_.seasons.clear();
             if (sample && sample->is_object()) prefs_.seasons["shadowlegacy"] = SeasonPrefs::FromJson(*sample);
+            if (const Json* wn = Field(p, "whitenoiseSettings"); wn && wn->is_object())
+                prefs_.seasons["whitenoise"] = SeasonPrefs::FromJson(*wn);
         }
         {
             const Json* servers = Field(p, "servers");
@@ -2182,7 +2214,8 @@ void Controller::Observe(void* process, Guid id, std::string displayName, Guid s
                 saveLog.Line(save_recovery::AfterRun(root, abnormal, route, save_recovery::Clock::now()));
                 saveLog.Write(root);
             }
-            if (crash_reports::UnexpectedExit(exitCode, FileExists(root / log_vault::DumpName)))
+            const bool hung = crash_reports::TakeHang(root, exitCode);
+            if (hung || crash_reports::UnexpectedExit(exitCode, FileExists(root / log_vault::DumpName)))
                 QueueGameCrash(id, displayName, root, exitCode);
             else {
                 log_vault::Seal(root, "exit", exitCode);
@@ -2208,13 +2241,14 @@ void Controller::Observe(void* process, Guid id, std::string displayName, Guid s
                                                                              : Json(nullptr)}});
 }
 
-Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
+Json Controller::PlaySeason(Guid id, const sl_play::Rules& rules, const CancelToken& cancel) {
+    const bool shadowLegacy = &rules == &sl_play::ShadowLegacyRules();
     auto step = [this](const std::string& title, const std::string& detail) {
         shell_->Emit("play.step", {{"title", title}, {"detail", detail}});
     };
     auto account = accounts_->Find(id);
     if (!account) Throw(ErrorKind::InvalidOperation, "Unknown account.");
-    const season_game::Target& target = season_game::ShadowLegacy();
+    const season_game::Target& target = rules.Target();
     try {
         step("Checking your account", "Confirming " + account->displayName + " with RWND...");
         std::string folder;
@@ -2222,14 +2256,14 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             Preferences prefs = Prefs();
             if (auto it = prefs.seasons.find(target.id); it != prefs.seasons.end()) folder = Trim(it->second.gamePath);
         }
-        if (folder.empty()) Throw(ErrorKind::InvalidOperation, "Install Shadow Legacy first.");
+        if (folder.empty()) Throw(ErrorKind::InvalidOperation, "Install " + std::string(target.name) + " first.");
         if (moving_) Throw(ErrorKind::InvalidOperation, "Wait for the move to finish.");
         fs::path source = FullPath(Widen(folder));
         BuildCheck check = season_game::Check(target, source.wstring(), cancel);
         if (!check.ok) Throw(ErrorKind::InvalidOperation, check.title + ". " + check.reason);
         if (Running().contains(id))
             Throw(ErrorKind::InvalidOperation, "Close " + account->displayName + "'s game first.");
-        const fs::path instances = sl_play::InstancesRoot(source.wstring());
+        const fs::path instances = sl_play::InstancesRoot(source.wstring(), rules);
         int port = GameInstanceGuard::CheckAndChoosePort(instances, id, source);
         LoginSession login = accounts_->Session(id, cancel);
         PlayerProfile profile = api_->Me(login, cancel);
@@ -2247,9 +2281,9 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             season_game::CheckTextures(target, source, instances.parent_path() / L"texture-check.json", cancel);
         if (textures.baseEmpty) Throw(ErrorKind::InvalidOperation, play_content::RepairMessage);
         step("Preparing game folder",
-             "Linking " + profile.displayName + "'s Shadow Legacy copy. The first launch can take a minute.");
+             "Linking " + profile.displayName + "'s " + target.name + " copy. The first launch can take a minute.");
         sl_play::CopySync synced;
-        fs::path root = sl_play::Prepare(source, instances, id, &synced);
+        fs::path root = sl_play::Prepare(source, instances, id, &synced, rules);
         const bool vulkan = [&] {
             Preferences prefs = Prefs();
             auto it = prefs.seasons.find(target.id);
@@ -2287,7 +2321,8 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             Throw(ErrorKind::InvalidOperation, app_control::Message(state));
         };
         refuseIfBlocked("before-start");
-        if (auto runtime = runtime_check::Missing(root, vulkan)) {
+        if (auto runtime =
+                shadowLegacy ? runtime_check::Missing(root, vulkan) : runtime_check::MissingForWhiteNoise(root)) {
             play_content::ContentLog missing;
             missing.Line(std::string("launch=blocked runtime before-start ") + runtime_check::Name(*runtime));
             missing.Write(root);
@@ -2305,21 +2340,33 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
             SeasonPrefs season;
             if (auto it = prefs.seasons.find(target.id); it != prefs.seasons.end()) season = it->second;
             first_run::Size size = season_game::Smaller(first_run::ParseSize(season.downloadSize), textures.onDisk);
+            if (std::string_view(target.id) == "whitenoise") {
+                try {
+                    overlay_key::ApplyFrameLimit(root, season.fpsLimit.value_or(0));
+                } catch (const Error& e) {
+                    if (e.kind == ErrorKind::Canceled) throw;
+                }
+                try {
+                    overlay_key::ApplyTracker(root, prefs.Tracker());
+                } catch (const Error& e) {
+                    if (e.kind == ErrorKind::Canceled) throw;
+                }
+            }
             std::string settingsLine;
+            const fs::path settingsIni = season_ini::InUse(id.D());
+            if (const std::string line = season_ini::BeforePlay(
+                    settingsIni, season_ini::CopiesFolder(InstanceFolders::DataDirectory(), id.D()), target.id);
+                !line.empty()) {
+                play_content::ContentLog copyLog;
+                copyLog.Line(line);
+                copyLog.Write(root);
+            }
             if (size != first_run::Size::Full || season.mouseMultiplier || season.fpsLimit || season.windowMode ||
                 season.resolution) {
                 try {
-                    fs::path settingsIni = KnownFolder(&FOLDERID_Documents) / L"My Games" / L"Rainbow Six - Siege" /
-                                           Widen(id.D()) / L"GameSettings.ini";
                     std::string before = FileExists(settingsIni) ? ReadAllText(settingsIni) : std::string();
                     const std::string capped = first_run::CapTexturePreset(before, size);
-                    std::string after = capped;
-                    if (season.mouseMultiplier)
-                        after = first_run::SetIniValue(after, "INPUT", "MouseSensitivityMultiplierUnit",
-                                                       first_run::FormatMouseMultiplier(*season.mouseMultiplier));
-                    if (season.fpsLimit)
-                        after = first_run::SetIniValue(after, "DISPLAY", "FPSLimit", std::to_string(*season.fpsLimit));
-                    after = first_run::ApplyDisplay(after, season.windowMode, season.resolution);
+                    const std::string after = season_ini::WithSettings(before, target.id, season, size);
                     if (after != before) {
                         const bool written = first_run::WriteGameSettings(settingsIni, after);
                         if (capped != before)
@@ -2338,17 +2385,19 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
                     Throw(ErrorKind::InvalidOperation, first_run::SettingsBlockedMessage);
             }
         }
-        step("Starting Shadow Legacy", "Waiting for the game to connect to RWND...");
-        LaunchTicket ticket = api_->Ticket(login, sl_play::Season, cancel, device_identity::Finish(devices, 5000));
+        step("Starting " + std::string(target.name), "Waiting for the game to connect to RWND...");
+        LaunchTicket ticket = api_->Ticket(login, rules.season, cancel, device_identity::Finish(devices, 5000));
         StartedGame game;
         try {
-            std::vector<std::pair<std::wstring, std::wstring>> environment = {
-                {L"R6REWIND_SL_BOOT_LOGIN", settings::Flag("slBootLogin") ? L"1" : L"0"}};
+            std::vector<std::pair<std::wstring, std::wstring>> environment;
+            if (shadowLegacy)
+                environment.push_back({L"R6REWIND_SL_BOOT_LOGIN", settings::Flag("slBootLogin") ? L"1" : L"0"});
             if (vulkan)
                 for (auto& variable : sl_play::VulkanEnvironment(root)) environment.push_back(std::move(variable));
-            game = game_launcher::Start(root, profile, ticket.ticket, sl_play::ApiBase, port, cancel, {}, environment,
-                                        {},
-                                        vulkan ? std::wstring(target.vulkanExe) : std::wstring(L"RainbowSix.exe"));
+            game = game_launcher::Start(
+                root, profile, ticket.ticket, rules.apiBase, port, cancel,
+                {}, environment, {},
+                vulkan ? std::wstring(target.vulkanExe) : std::wstring(L"RainbowSix.exe"));
         } catch (const game_launcher::ExitedBeforeConnection& e) {
             refuseIfBlocked("exit", e.code);
             if (e.code >= 0x0AC00001u && e.code <= 0x0AC00003u) {
@@ -2357,7 +2406,8 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
                       "RWND protection is missing or damaged. Restart RWND and press Play again.");
             }
             if (e.code == runtime_check::DllNotFound) {
-                auto runtime = runtime_check::Missing(root, vulkan);
+                auto runtime =
+                    shadowLegacy ? runtime_check::Missing(root, vulkan) : runtime_check::MissingForWhiteNoise(root);
                 play_content::ContentLog missing;
                 missing.Line(std::string("launch=blocked runtime exit ") +
                              (runtime ? runtime_check::Name(*runtime) : "other"));
@@ -2383,7 +2433,8 @@ Json Controller::PlayShadowLegacy(Guid id, const CancelToken& cancel) {
         std::thread([this, game, id, name = profile.displayName, root] {
             Observe(game.process, id, name, game.sessionId, root, false);
         }).detach();
-        return {{"displayName", profile.displayName}, {"texturesRemoved", textures.removed + textures.failed}};
+        return {{"displayName", profile.displayName},
+                {"texturesRemoved", textures.removed + textures.failed}};
     } catch (const Error& e) {
         if (IsDiskFull(e)) Throw(e.kind, play_content::DiskFullMessage, e.status);
         if (e.kind == ErrorKind::Http && (e.status == 401 || e.status == 403)) {
@@ -2412,7 +2463,8 @@ std::vector<uninstall_pick::Item> Controller::UninstallItems(const uninstall_pic
             continue;
         }
         std::vector<fs::path> copies;
-        auto plan = uninstall_pick::SeasonPlan(*target, game, sl_play::InstancesRoot(game.wstring()), copies);
+        auto plan = uninstall_pick::SeasonPlan(
+            *target, game, sl_play::InstancesRoot(game.wstring(), sl_play::RulesOf(known.id)), copies);
         if (plan.files.empty() && !DirExists(game)) continue;
         std::vector<fs::path> folders = {game};
         folders.insert(folders.end(), copies.begin(), copies.end());
@@ -2686,11 +2738,12 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
         return {{"result", "removed"}, {"freed", freed.bytes}, {"removed", freed.removed}};
     }
     if (method == "gameFiles.move") {
-        fs::path copies = game.empty() ? fs::path() : sl_play::InstancesRoot(game.wstring());
+        fs::path copies = game.empty() ? fs::path() : sl_play::InstancesRoot(game.wstring(), sl_play::RulesOf(t.id));
         auto plan = game_move::Check(t, game, Widen(Str(p, "folder").value_or("")), uninstall_pick::SystemGuard(),
                                      {copies, fs::path(InstanceFolders::DataDirectory())});
         if (plan.problem.empty() &&
-            InstanceFolders::Within(sl_play::InstancesRoot(plan.to.wstring()).wstring(), plan.to.wstring()))
+            InstanceFolders::Within(sl_play::InstancesRoot(plan.to.wstring(), sl_play::RulesOf(t.id)).wstring(),
+                                    plan.to.wstring()))
             plan.problem = game_move::RefusedText;
         Json info = {{"target", plan.to.empty() ? Json(nullptr) : Json(Narrow(plan.to.wstring()))},
                      {"bytes", plan.bytes},
@@ -2789,6 +2842,17 @@ Json Controller::SeasonCall(const std::string& method, const season_game::Target
             } idle{this};
             runSteam(game, season_game::MissingFileList(missing));
         }
+        for (auto& account : accounts_->Entries()) {
+            try {
+                const std::string player = account.playerId.D();
+                const fs::path ini = season_ini::FileOf(
+                    season_ini::InUse(player), season_ini::CopiesFolder(InstanceFolders::DataDirectory(), player), id);
+                if (!FileExists(ini)) continue;
+                const std::string before = ReadAllText(ini), after = first_run::LiftTexturePreset(before, from, to);
+                if (after != before) first_run::WriteGameSettings(ini, after);
+            } catch (const Error&) {
+            }
+        }
         SavePrefs([&](Preferences& prefs) { prefs.seasons[id].downloadSize = first_run::SizeName(to); });
         return {{"result", missing.empty() ? "switched" : "downloaded"}};
     }
@@ -2878,6 +2942,61 @@ void Controller::PreviewNext() {
                                                "s9-play-hover",
                                                "w1-whitenoise-player",
                                                "w2-whitenoise-owner",
+                                               "w3-whitenoise-installed-locked",
+                                               "w4-whitenoise-open",
+                                               "w5-whitenoise-gear",
+                                               "w6-whitenoise-size",
+                                               "w7-whitenoise-install",
+                                               "x01-move-game",
+                                               "x02-move-progress",
+                                               "x03-verify-running",
+                                               "x04-verify-good",
+                                               "x05-verify-damaged",
+                                               "x06-game-running",
+                                               "x07-stop-confirm",
+                                               "x08-sign-in-needed",
+                                               "x09-news",
+                                               "x10-news-empty",
+                                               "x11-news-error",
+                                               "x12-toast",
+                                               "x13-toast-action",
+                                               "x14-toast-long",
+                                               "x15-tooltip-long",
+                                               "x16-leaderboard-error",
+                                               "x17-friends-empty",
+                                               "x18-friends-search",
+                                               "x19-friends-online",
+                                               "x20-friends-requests-open",
+                                               "x21-crash",
+                                               "x22-launch-failed",
+                                               "x23-uninstall-game",
+                                               "x24-account-menu-player",
+                                               "x25-settings-bottom",
+                                               "x26-gear-invalid",
+                                               "x27-messages-empty",
+                                               "x28-messages-off",
+                                               "x29-update-downloading",
+                                               "x30-recent-matches",
+                                               "x31-login-waiting",
+                                               "x32-login-error",
+                                               "x33-login-again",
+                                               "x34-long-names",
+                                               "x35-change-folder",
+                                               "n1-first-open",
+                                               "n2-first-open-install",
+                                               "n3-shadow-legacy",
+                                               "n4-no-answer",
+                                               "n5-leaderboard",
+                                               "a1-addons-off",
+                                               "a2-addons-on",
+                                               "a3-addons-key",
+                                               "a4-addons-key-clash",
+                                               "a5-addons-own",
+                                               "a6-settings-key-clash",
+                                               "a7-sign-in-tower",
+                                               "a8-home-whitenoise",
+                                               "a9-addons-key-covered",
+                                               "a10-settings-key-covered",
                                                "u0-settings-uninstall-row",
                                                "u1-uninstall-pick",
                                                "u2-uninstall-confirm",

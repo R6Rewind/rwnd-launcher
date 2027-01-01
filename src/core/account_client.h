@@ -82,7 +82,7 @@ public:
     Json News(const CancelToken& cancel);
     Json Announcements(const CancelToken& cancel);
     Json PendingPoll(const LoginSession& session, const CancelToken& cancel);
-    Json Presence(const CancelToken& cancel);
+    Json Presence(const CancelToken& cancel, const std::string& season = "");
     Json Friends(const LoginSession& session, const CancelToken& cancel);
     Json SearchPlayers(const LoginSession& session, const std::string& query, const CancelToken& cancel);
     void FriendAction(const LoginSession& session, const std::string& action, const std::string& username,
@@ -92,9 +92,13 @@ public:
     Json SetServers(const LoginSession& session, const std::vector<std::string>& allowed, const CancelToken& cancel);
     static Json ServerChoice(const Json& body);
     std::optional<Json> Seasons(const LoginSession& session, const CancelToken& cancel);
-    Json Leaderboard(const std::string& search, const CancelToken& cancel);
-    Json RecentMatches(const Guid& playerId, const CancelToken& cancel);
+    Json Leaderboard(const std::string& search, const CancelToken& cancel, const std::string& season = "shadowlegacy");
+    Json RecentMatches(const Guid& playerId, const CancelToken& cancel, const std::string& season = "shadowlegacy");
     std::string ShadowLegacyApiBase() const;
+    std::string SeasonApiBase(const std::string& season) const {
+        return season == "whitenoise" ? WhiteNoiseApiBase() : ShadowLegacyApiBase();
+    }
+    std::string WhiteNoiseApiBase() const;
     static Json Motd(HttpHandler& http, const std::string& websiteUrl, const CancelToken& cancel);
     std::string SubmitCrashReport(const LoginSession& session, std::string bytes, const CancelToken& cancel);
     void RevokeGameSession(const LoginSession& session, const Guid& id, const CancelToken& cancel);

@@ -15,6 +15,7 @@
 #include "core/installation.h"
 #include "core/instance_folders.h"
 #include "core/util.h"
+#include "core/window_fit.h"
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -23,7 +24,7 @@ namespace rwnd::app {
 
 namespace {
 constexpr UINT WM_APP_INVOKE = WM_APP + 1;
-constexpr wchar_t ClassName[] = L"RWND.Parabellum.Shell";
+constexpr auto& ClassName = ShellWindowClass;
 constexpr int DefaultWidth = 1320, DefaultHeight = 820, MinWidth = 1160, MinHeight = 720;
 
 Shell* g_shell = nullptr;
@@ -54,6 +55,15 @@ std::wstring MimeType(std::string_view name) {
 
 int Scale(int dip, UINT dpi) {
     return MulDiv(dip, static_cast<int>(dpi), 96);
+}
+
+struct PreviewView {
+    int width = DefaultWidth, height = DefaultHeight;
+    double scale = 1;
+};
+const PreviewView& Preview() {
+    static const PreviewView view;
+    return view;
 }
 
 #ifdef NDEBUG
@@ -122,10 +132,15 @@ void Shell::Create(std::function<void()> onReady) {
                 dpi = x;
     }
     if (mode_ == StartMode::Preview) dpi = 96;
-    int width = Scale(DefaultWidth, dpi), height = Scale(DefaultHeight, dpi);
-    RECT work = mi.rcWork;
-    int x = work.left + ((work.right - work.left) - width) / 2, y = work.top + ((work.bottom - work.top) - height) / 2;
-    std::wstring title = mode_ == StartMode::Setup ? L"Install RWND SL" : L"RWND SL";
+    window_fit::Area work{mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom};
+    auto [x, y, width, height] = window_fit::Centre(work, {Scale(DefaultWidth, dpi), Scale(DefaultHeight, dpi)});
+    if (mode_ == StartMode::Preview) {
+        width = static_cast<int>(Preview().width * Preview().scale + 0.5);
+        height = static_cast<int>(Preview().height * Preview().scale + 0.5);
+        x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 200;
+        y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    }
+    std::wstring title = mode_ == StartMode::Setup ? L"Install RWND" : L"RWND";
     DWORD exStyle = mode_ == StartMode::Preview ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0;
     hwnd_ = CreateWindowExW(exStyle, ClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, width,
                             height, nullptr, nullptr, instance, this);
@@ -215,12 +230,11 @@ void Shell::WebViewFailed(int attempt, HRESULT hr) {
         PostToUi([this, attempt] { StartWebView(attempt + 1); });
         return;
     }
-    MessageBoxW(
-        hwnd_,
-        (L"RWND SL could not open its window (" + webViewErrors_ +
-         L").\n\nRepair \"Microsoft Edge WebView2 Runtime\" in Windows Settings > Apps, then open RWND SL again.")
-            .c_str(),
-        L"RWND SL", MB_ICONERROR);
+    MessageBoxW(hwnd_,
+                (L"RWND could not open its window (" + webViewErrors_ +
+                 L").\n\nRepair \"Microsoft Edge WebView2 Runtime\" in Windows Settings > Apps, then open RWND again.")
+                    .c_str(),
+                L"RWND", MB_ICONERROR);
     Destroy();
 }
 
@@ -232,7 +246,7 @@ void Shell::OnWebViewReady() {
         ComPtr<ICoreWebView2Controller3> controller3;
         if (SUCCEEDED(controller_->QueryInterface(IID_PPV_ARGS(&controller3)))) {
             controller3->put_ShouldDetectMonitorScaleChanges(FALSE);
-            controller3->put_RasterizationScale(1.0);
+            controller3->put_RasterizationScale(Preview().scale);
         }
     }
 
@@ -336,8 +350,7 @@ void Shell::OnWebViewReady() {
                 kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE)
                 webview_->Reload();
             else if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
-                MessageBoxW(hwnd_, L"RWND SL's window stopped unexpectedly. Open RWND again.", L"RWND SL",
-                            MB_ICONERROR);
+                MessageBoxW(hwnd_, L"RWND's window stopped unexpectedly. Open RWND again.", L"RWND", MB_ICONERROR);
                 Destroy();
             }
             return S_OK;
@@ -630,8 +643,18 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
         }
         case WM_GETMINMAXINFO: {
             auto info = reinterpret_cast<MINMAXINFO*>(lParam);
+            if (mode_ == StartMode::Preview) {
+                info->ptMaxTrackSize = {16000, 9000};
+                info->ptMinTrackSize = {320, 240};
+                return 0;
+            }
             UINT dpi = hwnd_ ? GetDpiForWindow(hwnd_) : 96;
-            info->ptMinTrackSize = {Scale(MinWidth, dpi), Scale(MinHeight, dpi)};
+            window_fit::Size smallest{Scale(MinWidth, dpi), Scale(MinHeight, dpi)};
+            MONITORINFO mi{sizeof mi};
+            if (hwnd_ && GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi))
+                smallest =
+                    window_fit::Smallest({mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom}, smallest);
+            info->ptMinTrackSize = {smallest.width, smallest.height};
             return 0;
         }
         case WM_DPICHANGED: {
